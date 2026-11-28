@@ -15,3 +15,46 @@ button { font: inherit; }
   outline: 3px solid #4775d1;
   outline-offset: 4px;
 }
+
+.vacancy-detail-link,
+.vancancy-back {
+  display: inline-block;
+  color: #97192c;
+  font-weight: 650;
+  text-underline-offset: 0.2em;
+}
+
+.vacancy-detail-link {
+  margin-bottom: 1.25rem;
+}
+
+.vacancy-page {
+  width: min(100%, 52rem);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vm, 4rem);
+}
+
+.vacancy-back h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(2rem, 6vw, 4rem);
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.vacancy-open,
+.vacancy-closed {
+  display: inline-block;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.4rem;
+  font-weight: 650;
+}
+
+.vacancy-open {
+  background: #e7f5ef;
+  color: #205642;
+}
+
+vacancy-closed {
+  background: #fcecef;
+  color: #831829;
+}
