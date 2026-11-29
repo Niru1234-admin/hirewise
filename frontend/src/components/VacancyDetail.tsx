@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import AiTransparencyNotice from './AiTransparencyNotice';
 
 type Vacancy = {
     id: string
@@ -50,7 +51,7 @@ export default function VacancyDetail({ id }: { id: string }) {
                 if (!controller.signal.aborted) {
                     setState({ kind: 'ready', vacancy})
                 }
-            } catch (error) {
+            }catch {
                 if (!controller.signal.aborted){
                     setState({ kind: 'error' })
                 }
@@ -115,6 +116,7 @@ export default function VacancyDetail({ id }: { id: string }) {
             {state.vacancy.status === 'closed' && (
                 <p>We are no longer accepting applications for this role.</p>
             )}
+            <AiTransparencyNotice />
             </article>
         )}
         </main>
