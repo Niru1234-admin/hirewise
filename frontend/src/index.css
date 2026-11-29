@@ -58,3 +58,35 @@ vacancy-closed {
   background: #fcecef;
   color: #831829;
 }
+
+.ai-transparency {
+  max-width: 72ch;
+  margin-block: 2rem;
+  padding: clamp(1rem, 3vw, 1.75rem);
+  border: 1px solid #d8d6dc;
+  border-inline-start: 4px solid #b91f34;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #17171b;
+}
+
+.ai-transparency h2 {
+  margin: 0 0 1rem;
+  font-size: clam(1.35rem, 3vw, 1.75rem);
+  line-height: 1.25;
+}
+
+.ai-transparency dl {
+  margin: 0;
+}
+
+.ai-transparency dt {
+  margin-block-start: 1rem;
+  font-weight: 700;
+}
+
+.ai-transparency dd {
+  margin: 0.25rem 0 0;
+  color: #55545d;
+  line-height: 1.6;
+}
