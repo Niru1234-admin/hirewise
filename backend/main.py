@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
+from typing import Literal
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -56,3 +57,46 @@ def list_vacancies():
             status_code=503,
             detail="Vacancies are temporarily unavailable.",
         ) from error
+
+class VacancyDetail(Vacancy):
+    status: Literal["open", "closed"]
+
+
+def read_public_vacancy(vacancy_id: UUID) -> dict | None:
+    database_url = os.getenv("DATABASE_URL")
+
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is missing")
+
+    with psycopg.connect(
+        database_url,
+        row_factory=dict_row,
+        connect_timeout=5,
+    ) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                select id, title, description, deadline, status
+                from hirewise.public_vacancy_details
+                where id = %s
+                """,
+                (vacancy_id,),
+            )
+            return cursor.fetchone()
+
+
+@app.get("/api/vacancies/{vacancy_id}", response_model=VacancyDetail)
+def get_vacancy(vacancy_id: UUID):
+    try:
+        vacancy = read_public_vacancy(vacancy_id)
+    except (psycopg.Error, RuntimeError) as error:
+        logger.error("Vacancy detail lookup failed (%s)", type(error).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Vacancy details are temporarily unavailable.",
+        ) from error
+
+    if vacancy is None:
+        raise HTTPException(status_code=404, detail="Vacancy not found.")
+
+    return vacancy

@@ -86,6 +86,13 @@ export default function VacancyList() {
               {' (Sri Lanka time)'}
             </time>
           </p>
+
+          <a
+            className="vacancy-detail-link"
+            href={`/careers/vacancies/${vacancy.id}`}
+          >
+            View details
+          </a>
         </details>
       ))}
     </section>
