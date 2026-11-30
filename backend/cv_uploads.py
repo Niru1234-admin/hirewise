@@ -188,6 +188,7 @@ def purge_expired_uploads():
                 select id, storage_key
                 from hirewise.cv_uploads
                 where expires_at <= now()
+                and consumed_at is null
                 order by expires_at
                 limit 1
                 for update skip locked

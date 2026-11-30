@@ -14,10 +14,13 @@ from typing import Literal
 
 from cv_uploads import router as cv_upload_router
 
+from applications import router as applications_router
+
 load_dotenv(Path(__file__).with_name(".env"))
 
 app = FastAPI(title="Hirewise API")
 app.include_router(cv_upload_router)
+app.include_router(applications_router)
 logger = logging.getLogger(__name__)
 
 
