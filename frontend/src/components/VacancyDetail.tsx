@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import AiTransparencyNotice from './AiTransparencyNotice';
-import CvUpload from './CvUpload';
+import ApplicationForm from './ApplicationForm'
 
 type Vacancy = {
     id: string
@@ -120,7 +120,11 @@ export default function VacancyDetail({ id }: { id: string }) {
             <AiTransparencyNotice />
 
             {state.vacancy.status === 'open' && (
-                <CvUpload key={state.vacancy.id} vacancyId={state.vacancy.id} />
+                <ApplicationForm
+                    key={state.vacancy.id}
+                    vacancyId={state.vacancy.id}
+                    vacancyTitle={state.vacancy.title}
+                />
             )}
 
             </article>

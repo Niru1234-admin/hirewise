@@ -133,3 +133,47 @@ vacancy-closed {
 .cv-upload [role="status"] {
   overflow-wrap: anywhere;
 }
+
+.application-form {
+  max-width: 72ch;
+  margin-block: 2rem;
+  overflow-wrap: anywhere;
+}
+
+.application-form fieldset {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  padding: 1.25rem;
+  border: 1px solid #d8d6dc;
+  border-radius: 0.75rem;
+}
+
+.application-form legend {
+  padding-inline: 0.4rem;
+  font-weight: 700;
+}
+
+.application-form fieldset label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+
+.application-form fieldset input,
+.application-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.65rem;
+  border: 1px solid #85838c;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+
+.application-form fieldset button {
+  justify-self: start;
+}
+
+.application-form [role="alert"] {
+  color: #97192b;
+}

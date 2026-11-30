@@ -2,10 +2,16 @@ import { useState, type SubmitEvent } from 'react'
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024
 
+type CvUploadProps = {
+  vacancyId: string
+  locked: boolean
+  onUploadChange: (uploadId: string | null, isUploading: boolean) => void
+}
+
 type UploadState =
   | { kind: 'idle' }
   | { kind: 'uploading' }
-  | { kind: 'success'; filename: string; uploadId: string }
+  | { kind: 'success'; filename: string }
   | { kind: 'error'; message: string }
   | { kind: 'closed' }
 
@@ -39,14 +45,20 @@ function validateFile(file: File): string | undefined {
   }
 }
 
-export default function CvUpload({ vacancyId }: { vacancyId: string }) {
+export default function CvUpload({
+  vacancyId,
+  locked,
+  onUploadChange,
+}: CvUploadProps) {
   const [file, setFile] = useState<File | null>(null)
   const [state, setState] = useState<UploadState>({ kind: 'idle' })
 
   async function uploadCv(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    if (!file || state.kind === 'uploading') return
+    if (!file || locked || state.kind === 'uploading' || state.kind === 'success') {
+      return
+    }
 
     const validationError = validateFile(file)
     if (validationError) {
@@ -55,11 +67,12 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
     }
 
     setState({ kind: 'uploading' })
-
-    const body = new FormData()
-    body.append('cv', file)
+    onUploadChange(null, true)
 
     try {
+      const body = new FormData()
+      body.append('cv', file)
+
       const response = await fetch(
         `/api/vacancies/${encodeURIComponent(vacancyId)}/cv-uploads`,
         { method: 'POST', body },
@@ -67,6 +80,7 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
 
       if (response.status === 409 || response.status === 404) {
         setState({ kind: 'closed' })
+        onUploadChange(null, false)
         return
       }
 
@@ -82,6 +96,7 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
           kind: 'error',
           message: messages[response.status] ?? 'The upload failed. Please try again.',
         })
+        onUploadChange(null, false)
         return
       }
 
@@ -90,16 +105,14 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
         throw new Error('Unexpected upload response')
       }
 
-      setState({
-        kind: 'success',
-        filename: result.filename,
-        uploadId: result.upload_id,
-      })
+      setState({ kind: 'success', filename: result.filename })
+      onUploadChange(result.upload_id, false)
     } catch {
       setState({
         kind: 'error',
         message: 'We could not confirm the upload. Please try again.',
       })
+      onUploadChange(null, false)
     }
   }
 
@@ -121,16 +134,19 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
           type="file"
           accept=".pdf,application/pdf"
           aria-describedby="cv-file-help"
-          disabled={state.kind === 'uploading'}
+          disabled={locked || state.kind === 'uploading'}
           onChange={event => {
             setFile(event.target.files?.[0] ?? null)
             setState({ kind: 'idle' })
+            onUploadChange(null, false)
           }}
         />
 
         <button
           type="submit"
-          disabled={!file || state.kind === 'uploading' || state.kind === 'success'}
+          disabled={
+            locked || !file || state.kind === 'uploading' || state.kind === 'success'
+          }
         >
           {state.kind === 'uploading' ? 'Uploading…' : 'Upload CV'}
         </button>
