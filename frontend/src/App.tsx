@@ -1,6 +1,8 @@
 import VacancyDetail from './components/VacancyDetail'
 import VacancyList from './components/VacancyList'
+import CandidateAccess from './components/CandidateAccess'
 import './index.css'
+
 
 function HomeHero() {
   return (
@@ -45,7 +47,13 @@ function HiringProcess(){
 }
 
 export default function App() {
-  const vacancyRoute = window.location.pathname.match(
+  const pathname = window.location.pathname
+
+  if (pathname.replace(/\/$/, '') === '/candidate') {
+    return <CandidateAccess />
+  }
+
+  const vacancyRoute = pathname.match(
     /^\/careers\/vacancies\/(?<id>[^/]+)\/?$/,
   )
 
