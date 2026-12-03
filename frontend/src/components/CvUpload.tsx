@@ -39,14 +39,20 @@ function validateFile(file: File): string | undefined {
   }
 }
 
-export default function CvUpload({ vacancyId }: { vacancyId: string }) {
+export default function CvUpload({
+  vacancyId,
+  accessToken,
+}: {
+  vacancyId: string
+  accessToken: string
+}) {
   const [file, setFile] = useState<File | null>(null)
   const [state, setState] = useState<UploadState>({ kind: 'idle' })
 
   async function uploadCv(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    if (!file || state.kind === 'uploading') return
+    if (!file || state.kind === 'uploading' || state.kind === 'success') return
 
     const validationError = validateFile(file)
     if (validationError) {
@@ -62,7 +68,11 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
     try {
       const response = await fetch(
         `/api/vacancies/${encodeURIComponent(vacancyId)}/cv-uploads`,
-        { method: 'POST', body },
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body,
+        },
       )
 
       if (response.status === 409 || response.status === 404) {
@@ -72,6 +82,7 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
 
       if (response.status !== 201) {
         const messages: Record<number, string> = {
+          401: 'Your session has expired. Please sign in again.',
           413: 'Your PDF must be 5 MiB or smaller.',
           415: 'Choose a valid PDF file.',
           422: 'Choose a readable PDF that contains your CV.',
@@ -139,10 +150,7 @@ export default function CvUpload({ vacancyId }: { vacancyId: string }) {
       {state.kind === 'error' && <p role="alert">{state.message}</p>}
 
       {state.kind === 'success' && (
-        <p role="status">
-          CV uploaded: <strong>{state.filename}</strong>.
-          {' '}Your application has not been submitted yet.
-        </p>
+        <p role="status">CV uploaded. Your application has not been submitted yet.</p>
       )}
     </section>
   )
