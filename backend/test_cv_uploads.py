@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
+from account import Account, get_my_account
 from cv_uploads import MAX_BYTES
 from main import app
 
@@ -30,6 +31,12 @@ class CvUploadTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+        self.account = Account(
+            id=UUID("30000000-0000-4000-8000-000000000001"),
+            email="candidate@example.com",
+        )
+        app.dependency_overrides[get_my_account] = lambda: self.account
+        self.addCleanup(app.dependency_overrides.pop, get_my_account, None)
 
     def post_file(self, filename, content):
         return self.client.post(
@@ -38,16 +45,27 @@ class CvUploadTests(unittest.TestCase):
         )
 
     @patch("cv_uploads.save_upload", return_value=UPLOAD_ID)
-    def test_guest_can_upload_pdf(self, save_upload):
-        response = self.post_file("sample.pdf", sample_pdf())
+    def test_signed_in_upload_uses_verified_owner(self, save_upload):
+        pdf = sample_pdf()
+        response = self.post_file("sample.pdf", pdf)
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(
             response.json(),
             {"upload_id": str(UPLOAD_ID), "filename": "sample.pdf"},
         )
-        self.assertIn("hirewise_guest", response.cookies)
-        self.assertEqual(save_upload.call_args.args[0], VACANCY_ID)
+        save_upload.assert_called_once_with(
+            VACANCY_ID, "sample.pdf", pdf, self.account.id
+        )
+
+    @patch("cv_uploads.save_upload")
+    def test_signed_out_upload_returns_401(self, save_upload):
+        app.dependency_overrides.pop(get_my_account, None)
+
+        response = self.post_file("sample.pdf", sample_pdf())
+
+        self.assertEqual(response.status_code, 401)
+        save_upload.assert_not_called()
 
     @patch("cv_uploads.save_upload")
     def test_invalid_files_are_rejected_before_storage(self, save_upload):

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import AiTransparencyNotice from './AiTransparencyNotice';
+import CvUpload from './CvUpload';
 
 type Vacancy = {
     id: string
@@ -126,6 +127,10 @@ export default function VacancyDetail({
                 <p>We are no longer accepting applications for this role.</p>
             )}
             <AiTransparencyNotice />
+
+            {state.vacancy.status === 'open' && (
+              <CvUpload vacancyId={id} accessToken={accessToken} />
+            )}
 
             </article>
         )}
