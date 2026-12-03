@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
+import VacancyDetail from './VacancyDetail'
+import VacancyList from './VacancyList'
 
-function CandidateDashboard({ session }: { session: Session }) {
+function CandidateDashboard({
+  session,
+  vacancyId,
+}: {
+  session: Session
+  vacancyId?: string
+}) {
   const [email, setEmail] = useState('')
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const accessToken = session.access_token
 
   useEffect(() => {
     const controller = new AbortController()
@@ -13,7 +22,7 @@ function CandidateDashboard({ session }: { session: Session }) {
     async function loadAccount() {
       try {
         const response = await fetch('/api/me', {
-          headers: { Authorization: `Bearer ${session.access_token}` },
+          headers: { Authorization: `Bearer ${accessToken}` },
           signal: controller.signal,
         })
 
@@ -32,14 +41,17 @@ function CandidateDashboard({ session }: { session: Session }) {
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : 'Could not load your account.')
+          setEmail('')
+          setError(
+            cause instanceof Error ? cause.message : 'Could not load your account.',
+          )
         }
       }
     }
 
     void loadAccount()
     return () => controller.abort()
-  }, [session.access_token, attempt])
+  }, [accessToken, attempt])
 
   async function signOut() {
     const { error } = await supabase.auth.signOut({ scope: 'local' })
@@ -47,24 +59,48 @@ function CandidateDashboard({ session }: { session: Session }) {
   }
 
   return (
-    <main>
-      <h1>Candidate dashboard</h1>
-      {error ? (
-        <>
-          <p role="alert">{error}</p>
-          <button onClick={() => setAttempt(value => value + 1)}>Try again</button>
-        </>
-      ) : email ? (
-        <p>Signed in as {email}</p>
-      ) : (
-        <p role="status">Loading your account…</p>
+    <>
+      <header>
+        <h1>Candidate dashboard</h1>
+
+        {error ? (
+          <>
+            <p role="alert">{error}</p>
+            <button type="button" onClick={() => setAttempt(value => value + 1)}>
+              Try again
+            </button>
+          </>
+        ) : email ? (
+          <p>Signed in as {email}</p>
+        ) : (
+          <p role="status">Loading your account…</p>
+        )}
+
+        <button type="button" onClick={signOut}>Sign out</button>
+      </header>
+
+      {email && !error && (
+        vacancyId ? (
+          <VacancyDetail
+            key={vacancyId}
+            id={vacancyId}
+            accessToken={accessToken}
+          />
+        ) : (
+          <main>
+            <VacancyList accessToken={accessToken} />
+          </main>
+        )
       )}
-      <button onClick={signOut}>Sign out</button>
-    </main>
+    </>
   )
 }
 
-export default function CandidateAccess() {
+export default function CandidateAccess({
+  vacancyId,
+}: {
+  vacancyId?: string
+}) {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
   const [registering, setRegistering] = useState(false)
@@ -80,7 +116,16 @@ export default function CandidateAccess() {
   }, [])
 
   if (loading) return <p role="status">Checking your session…</p>
-  if (session) return <CandidateDashboard key={session.user.id} session={session} />
+
+  if (session) {
+    return (
+      <CandidateDashboard
+        key={session.user.id}
+        session={session}
+        vacancyId={vacancyId}
+      />
+    )
+  }
 
   return (
     <main>
@@ -105,6 +150,7 @@ export default function CandidateAccess() {
                 options: { emailRedirectTo: `${window.location.origin}/candidate` },
               })
               if (error) throw error
+
               if (!data.session) {
                 setRegistering(false)
                 setMessage('Check your email for a confirmation link, then sign in.')
@@ -126,6 +172,7 @@ export default function CandidateAccess() {
             <input name="email" type="email" autoComplete="email" required />
           </label>
         </p>
+
         <p>
           <label>
             Password
@@ -137,6 +184,7 @@ export default function CandidateAccess() {
             />
           </label>
         </p>
+
         <button type="submit" disabled={busy}>
           {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}
         </button>

@@ -6,6 +6,7 @@ from uuid import UUID
 import psycopg
 from fastapi.testclient import TestClient
 
+from account import get_my_account
 from main import app
 
 
@@ -17,6 +18,8 @@ class VacancyDetailTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+        app.dependency_overrides[get_my_account] = lambda: None
+        self.addCleanup(app.dependency_overrides.pop, get_my_account, None)
 
     @patch("main.read_public_vacancy")
     def test_returns_public_vacancy_with_status(self, read_vacancy):
@@ -64,6 +67,20 @@ class VacancyDetailTests(unittest.TestCase):
             "Vacancy details are temporarily unavailable.",
         )
 
+class VacancyAuthenticationTests(unittest.TestCase):
+    @patch("main.read_public_vacancy")
+    @patch("main.read_open_vacancies")
+    def test_signed_out_requests_are_rejected_before_database_lookup(
+        self, read_open_vacancies, read_public_vacancy
+    ):
+        with TestClient(app) as client:
+            for path in ("/api/vacancies", DETAIL_URL):
+                with self.subTest(path=path):
+                    response = client.get(path)
+                    self.assertEqual(response.status_code, 401)
+
+        read_open_vacancies.assert_not_called()
+        read_public_vacancy.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
