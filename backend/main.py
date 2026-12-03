@@ -6,7 +6,7 @@ from uuid import UUID
 
 import psycopg
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
@@ -14,6 +14,7 @@ from typing import Literal
 
 from cv_uploads import router as cv_upload_router
 
+from account import get_my_account
 from account import router as account_router
 
 load_dotenv(Path(__file__).with_name(".env"))
@@ -53,7 +54,12 @@ def read_open_vacancies() -> list[dict]:
             return cursor.fetchall()
 
 
-@app.get("/api/vacancies", response_model=list[Vacancy])
+@app.get(
+    "/api/vacancies",
+    response_model=list[Vacancy],
+    dependencies=[Depends(get_my_account)],
+)
+
 def list_vacancies():
     try:
         return read_open_vacancies()
@@ -91,7 +97,12 @@ def read_public_vacancy(vacancy_id: UUID) -> dict | None:
             return cursor.fetchone()
 
 
-@app.get("/api/vacancies/{vacancy_id}", response_model=VacancyDetail)
+@app.get(
+    "/api/vacancies/{vacancy_id}",
+    response_model=VacancyDetail,
+    dependencies=[Depends(get_my_account)],
+)
+
 def get_vacancy(vacancy_id: UUID):
     try:
         vacancy = read_public_vacancy(vacancy_id)
