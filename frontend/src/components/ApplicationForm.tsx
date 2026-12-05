@@ -4,6 +4,7 @@ import CvUpload from './CvUpload'
 type ApplicationFormProps = {
   vacancyId: string
   vacancyTitle: string
+  accessToken: string
 }
 
 type SubmissionState =
@@ -54,6 +55,7 @@ function readApplicationId(body: unknown): string | null {
 export default function ApplicationForm({
   vacancyId,
   vacancyTitle,
+  accessToken,
 }: ApplicationFormProps) {
   const [uploadId, setUploadId] = useState<string | null>(null)
   const [isUploading, setIsUploading] = useState(false)
@@ -80,7 +82,10 @@ export default function ApplicationForm({
         `/api/vacancies/${encodeURIComponent(vacancyId)}/applications`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
           body: JSON.stringify({
             first_name: value('first_name'),
             last_name: value('last_name'),
@@ -152,6 +157,7 @@ export default function ApplicationForm({
       <CvUpload
         key={uploaderVersion}
         vacancyId={vacancyId}
+        accessToken={accessToken}
         locked={isSubmitting}
         onUploadChange={handleUploadChange}
       />

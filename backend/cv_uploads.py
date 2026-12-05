@@ -1,24 +1,20 @@
-import hashlib
 import io
 import logging
 import os
-import re
-import secrets
 from pathlib import PurePosixPath
 from uuid import UUID, uuid4
 
 import httpx
 import psycopg
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from pypdf import PdfReader
-
+from account import Account, get_my_account
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 MAX_BYTES = 5 * 1024 * 1024
-COOKIE_NAME = "hirewise_guest"
 BUCKET = "candidate-cvs"
 
 
@@ -101,11 +97,10 @@ def storage_request(method: str, key: str, data: bytes | None = None):
 
 
 def save_upload(
-    vacancy_id: UUID, filename: str, data: bytes, session_token: str
+    vacancy_id: UUID, filename: str, data: bytes, candidate_id: UUID
 ) -> UUID:
     upload_id = uuid4()
     key = f"{vacancy_id}/{upload_id}.pdf"
-    session_hash = hashlib.sha256(session_token.encode()).hexdigest()
 
     with db_connection() as connection:
         check_vacancy(connection, vacancy_id)
@@ -122,14 +117,14 @@ def save_upload(
             saved = connection.execute(
                 """
                 insert into hirewise.cv_uploads
-                    (id, vacancy_id, guest_session_hash, storage_key,
+                    (id, vacancy_id, candidate_id, storage_key,
                      original_filename, size_bytes)
                 select %s, id, %s, %s, %s, %s
                 from hirewise.open_vacancies
                 where id = %s and deadline > clock_timestamp()
                 returning id
                 """,
-                (upload_id, session_hash, key, filename, len(data), vacancy_id),
+                (upload_id, candidate_id, key, filename, len(data), vacancy_id),
             ).fetchone()
 
             if saved is None:
@@ -151,30 +146,16 @@ def save_upload(
 )
 def upload_cv(
     vacancy_id: UUID,
-    request: Request,
-    response: Response,
+    account: Account = Depends(get_my_account),
     cv: UploadFile = File(...),
-):
-    token = request.cookies.get(COOKIE_NAME, "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-        token = secrets.token_urlsafe(32)
-
+) -> UploadResult:
     try:
         filename, data = read_pdf(cv)
-        upload_id = save_upload(vacancy_id, filename, data, token)
+        upload_id = save_upload(vacancy_id, filename, data, account.id)
     except (psycopg.Error, httpx.HTTPError, KeyError) as exc:
         logger.error("CV upload failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Uploads are temporarily unavailable.") from exc
 
-    response.set_cookie(
-        COOKIE_NAME,
-        token,
-        httponly=True,
-        secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
-        samesite="lax",
-        path="/api",
-        max_age=24 * 60 * 60,
-    )
     return UploadResult(upload_id=upload_id, filename=filename)
 
 

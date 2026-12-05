@@ -4,6 +4,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024
 
 type CvUploadProps = {
   vacancyId: string
+  accessToken: string
   locked: boolean
   onUploadChange: (uploadId: string | null, isUploading: boolean) => void
 }
@@ -47,6 +48,7 @@ function validateFile(file: File): string | undefined {
 
 export default function CvUpload({
   vacancyId,
+  accessToken,
   locked,
   onUploadChange,
 }: CvUploadProps) {
@@ -75,7 +77,11 @@ export default function CvUpload({
 
       const response = await fetch(
         `/api/vacancies/${encodeURIComponent(vacancyId)}/cv-uploads`,
-        { method: 'POST', body },
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body,
+        },
       )
 
       if (response.status === 409 || response.status === 404) {
@@ -86,6 +92,7 @@ export default function CvUpload({
 
       if (response.status !== 201) {
         const messages: Record<number, string> = {
+          401: 'Your session has expired. Please sign in again.',
           413: 'Your PDF must be 5 MiB or smaller.',
           415: 'Choose a valid PDF file.',
           422: 'Choose a readable PDF that contains your CV.',
@@ -155,10 +162,7 @@ export default function CvUpload({
       {state.kind === 'error' && <p role="alert">{state.message}</p>}
 
       {state.kind === 'success' && (
-        <p role="status">
-          CV uploaded: <strong>{state.filename}</strong>.
-          {' '}Your application has not been submitted yet.
-        </p>
+        <p role="status">CV uploaded. Your application has not been submitted yet.</p>
       )}
     </section>
   )

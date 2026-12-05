@@ -6,6 +6,7 @@ from uuid import UUID
 import psycopg
 from fastapi.testclient import TestClient
 
+from account import get_my_account
 from main import app
 
 
@@ -13,6 +14,8 @@ class VacancyApiTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+        app.dependency_overrides[get_my_account] = lambda: None
+        self.addCleanup(app.dependency_overrides.pop, get_my_account, None)
 
     @patch("main.read_open_vacancies")
     def test_public_visitor_can_read_a_vacancy(self, read_vacancies):

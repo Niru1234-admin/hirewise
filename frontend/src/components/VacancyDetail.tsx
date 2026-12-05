@@ -22,7 +22,13 @@ const deadlineFormatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Colombo',
 })
 
-export default function VacancyDetail({ id }: { id: string }) {
+export default function VacancyDetail({
+  id,
+  accessToken,
+}: {
+  id: string
+  accessToken: string
+}) {
     const [state, setState] = useState<DetailState>({ kind: 'loading' })
     const [attempt, setAttempt] = useState(0)
 
@@ -31,10 +37,13 @@ export default function VacancyDetail({ id }: { id: string }) {
 
         async function loadVacancy(){
             try {
-                const response = await fetch(`/api/vacancies/${encodeURIComponent(id)}`, 
+                const response = await fetch(
+                    `/api/vacancies/${encodeURIComponent(id)}`,
                     {
+                        headers: { Authorization: `Bearer ${accessToken}` },
                         signal: controller.signal,
-                    })
+                    },
+                )
                 
                 if (controller.signal.aborted) return
 
@@ -61,7 +70,7 @@ export default function VacancyDetail({ id }: { id: string }) {
 
         void loadVacancy()
         return () => controller.abort()
-    }, [id, attempt])
+    }, [id, accessToken, attempt])
 
     function retry() {
         setState({ kind: 'loading' })
@@ -70,8 +79,8 @@ export default function VacancyDetail({ id }: { id: string }) {
 
     return (
         <main className="vacancy-page">
-        <a className="vacancy-back" href="/#openings">
-            ← Browse open roles
+        <a className="vacancy-back" href="/candidate">
+            ← Back to current openings
         </a>
 
         {state.kind === 'loading' && (
@@ -124,6 +133,7 @@ export default function VacancyDetail({ id }: { id: string }) {
                     key={state.vacancy.id}
                     vacancyId={state.vacancy.id}
                     vacancyTitle={state.vacancy.title}
+                    accessToken={accessToken}
                 />
             )}
 

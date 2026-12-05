@@ -18,7 +18,7 @@ const deadlineFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo',
 })
 
-export default function VacancyList() {
+export default function VacancyList({ accessToken}: { accessToken: string }) {
   const [state, setState] = useState<VacancyState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -28,7 +28,8 @@ export default function VacancyList() {
     async function loadVacancies() {
       try {
         const response = await fetch('/api/vacancies', {
-          signal: controller.signal,
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: controller.signal,
         })
 
         if (!response.ok) {
@@ -49,7 +50,7 @@ export default function VacancyList() {
 
     void loadVacancies()
     return () => controller.abort()
-  }, [attempt])
+  }, [accessToken, attempt])
 
   function retry() {
     setState({ status: 'loading' })
@@ -89,7 +90,7 @@ export default function VacancyList() {
 
           <a
             className="vacancy-detail-link"
-            href={`/careers/vacancies/${vacancy.id}`}
+            href={`/careers/vacancies/${encodeURIComponent(vacancy.id)}`}
           >
             View details
           </a>
