@@ -92,46 +92,13 @@ vacancy-closed {
 }
 
 .cv-upload {
-  max-width: 72ch;
-  margin-block: 2rem;
-  padding: clamp(1rem, 3vw, 1.75rem);
-  border: 1px solid #d8d6dc;
-  border-radius: 0.75rem;
-  background: #fff;
-  color: #17171b;
-}
-
-.cv-upload h2 {
-  margin: 0 0 1rem;
-  font-size: 1.5rem;
-}
-
-.cv-upload form {
   display: grid;
-  gap: 0.75rem;
-  justify-items: start;
+  gap: 0.5rem;
 }
 
-.cv-upload form p {
+.cv-upload p {
   margin: 0;
   color: #55545d;
-}
-
-.cv-upload input{
-  max-width: 100%;
-}
-
-.cv-upload button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.cv-upload [role="alert"] {
-  color:#97192b;
-}
-
-.cv-upload [role="status"] {
-  overflow-wrap: anywhere;
 }
 
 .application-form {
