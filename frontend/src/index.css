@@ -92,44 +92,55 @@ vacancy-closed {
 }
 
 .cv-upload {
-  max-width: 72ch;
-  margin-block: 2rem;
-  padding: clamp(1rem, 3vw, 1.75rem);
-  border: 1px solid #d8d6dc;
-  border-radius: 0.75rem;
-  background: #fff;
-  color: #17171b;
-}
-
-.cv-upload h2 {
-  margin: 0 0 1rem;
-  font-size: 1.5rem;
-}
-
-.cv-upload form {
   display: grid;
-  gap: 0.75rem;
-  justify-items: start;
+  gap: 0.5rem;
 }
 
-.cv-upload form p {
+.cv-upload p {
   margin: 0;
   color: #55545d;
 }
 
-.cv-upload input{
-  max-width: 100%;
-}
-
-.cv-upload button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.cv-upload [role="alert"] {
-  color:#97192b;
-}
-
-.cv-upload [role="status"] {
+.application-form {
+  max-width: 72ch;
+  margin-block: 2rem;
   overflow-wrap: anywhere;
+}
+
+.application-form fieldset {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  padding: 1.25rem;
+  border: 1px solid #d8d6dc;
+  border-radius: 0.75rem;
+}
+
+.application-form legend {
+  padding-inline: 0.4rem;
+  font-weight: 700;
+}
+
+.application-form fieldset label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+
+.application-form fieldset input,
+.application-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.65rem;
+  border: 1px solid #85838c;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+
+.application-form fieldset button {
+  justify-self: start;
+}
+
+.application-form [role="alert"] {
+  color: #97192b;
 }
