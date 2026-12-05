@@ -12,7 +12,7 @@ type CvUploadProps = {
 type UploadState =
   | { kind: 'idle' }
   | { kind: 'uploading' }
-  | { kind: 'success'; filename: string }
+  | { kind: 'success' }
   | { kind: 'error'; message: string }
   | { kind: 'closed' }
 
@@ -65,6 +65,7 @@ export default function CvUpload({
     const validationError = validateFile(file)
     if (validationError) {
       setState({ kind: 'error', message: validationError })
+      onUploadChange(null, false)
       return
     }
 
@@ -112,7 +113,7 @@ export default function CvUpload({
         throw new Error('Unexpected upload response')
       }
 
-      setState({ kind: 'success', filename: result.filename })
+      setState({ kind: 'success' })
       onUploadChange(result.upload_id, false)
     } catch {
       setState({
@@ -124,7 +125,7 @@ export default function CvUpload({
   }
 
   if (state.kind === 'closed') {
-    return <p role="status">This vacancy is no longer accepting CV uploads.</p>
+    return <p role="status">Applications for this role have closed.</p>
   }
 
   return (

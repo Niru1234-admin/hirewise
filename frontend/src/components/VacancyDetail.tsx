@@ -124,7 +124,7 @@ export default function VacancyDetail({
             </p>
 
             {state.vacancy.status === 'closed' && (
-                <p>We are no longer accepting applications for this role.</p>
+                <p>Applications for this role have closed.</p>
             )}
             <AiTransparencyNotice />
 

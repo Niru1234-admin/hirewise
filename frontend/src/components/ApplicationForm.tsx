@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import CvUpload from './CvUpload'
 
 type ApplicationFormProps = {
@@ -9,15 +9,14 @@ type ApplicationFormProps = {
 
 type SubmissionState =
   | { kind: 'idle' }
-  | { kind: 'submitting' }
   | { kind: 'closed'; message: string }
   | { kind: 'error'; message: string }
   | { kind: 'success'; applicationId: string }
 
 const errorMessages: Record<string, string> = {
-  already_applied: 'You already applied for this vacancy.',
+  already_applied: 'You have already applied for this role.',
   submission_conflict: 'We couldn’t accept this submission. Contact the hiring team if you need help.',
-  vacancy_closed: 'Applications for this vacancy have closed.',
+  vacancy_closed: 'Applications for this role have closed.',
   vacancy_not_found: 'This vacancy is no longer available.',
   upload_unavailable: 'Your CV upload is unavailable. Please upload your PDF again.',
   service_unavailable: 'Applications are temporarily unavailable. Please try again.',
@@ -62,22 +61,24 @@ export default function ApplicationForm({
   const [uploaderVersion, setUploaderVersion] = useState(0)
   const [submission, setSubmission] = useState<SubmissionState>({ kind: 'idle' })
 
-  const isSubmitting = submission.kind === 'submitting'
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   function handleUploadChange(id: string | null, uploading: boolean) {
     setUploadId(id)
     setIsUploading(uploading)
   }
 
-  async function submitApplication(form: HTMLFormElement) {
+  async function submitApplication(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+
     if (!uploadId || isUploading || isSubmitting) return
-
-    const formData = new FormData(form)
-    const value = (name: string) => String(formData.get(name) ?? '').trim()
-
-    setSubmission({ kind: 'submitting' })
+    setIsSubmitting(true)
+    setSubmission({ kind: 'idle' })
 
     try {
+      const formData = new FormData(event.currentTarget)
+      const value = (name: string) => String(formData.get(name) ?? '').trim()
+
       const response = await fetch(
         `/api/vacancies/${encodeURIComponent(vacancyId)}/applications`,
         {
@@ -133,13 +134,15 @@ export default function ApplicationForm({
         kind: 'error',
         message: 'We couldn’t confirm your submission. Please try again.',
       })
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
   if (submission.kind === 'success') {
     return (
       <section className="application-form" role="status">
-        <h2>Application received</h2>
+        <h2>Application submitted</h2>
         <p>We received your application for {vacancyTitle}.</p>
         <p>Application reference <strong>{submission.applicationId}</strong></p>
       </section>
@@ -162,12 +165,7 @@ export default function ApplicationForm({
         onUploadChange={handleUploadChange}
       />
 
-      <form
-        onSubmit={event => {
-          event.preventDefault()
-          void submitApplication(event.currentTarget)
-        }}
-      >
+      <form onSubmit={submitApplication}>
         <fieldset disabled={isSubmitting}>
           <legend>Your details</legend>
 
