@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import VacancyDetail from './VacancyDetail'
 import VacancyList from './VacancyList'
+import MyApplications from './MyApplications'
 
 function CandidateDashboard({
   session,
@@ -89,6 +90,7 @@ function CandidateDashboard({
         ) : (
           <main>
             <VacancyList accessToken={accessToken} />
+            <MyApplications accessToken={session.access_token} />
           </main>
         )
       )}
