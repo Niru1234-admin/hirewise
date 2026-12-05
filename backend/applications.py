@@ -1,14 +1,13 @@
-import hashlib
 import logging
-import re
 from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, EmailStr, HttpUrl, StringConstraints
 
-from cv_uploads import COOKIE_NAME, db_connection
+from account import Account, get_my_account
+from cv_uploads import db_connection
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -39,7 +38,7 @@ def reject(status_code: int, code: str) -> HTTPException:
 
 
 def submit_application(
-    vacancy_id: UUID, data: ApplicationRequest, session_hash: str
+    vacancy_id: UUID, data: ApplicationRequest, candidate_id: UUID
 ) -> tuple[UUID, bool]:
     with db_connection() as connection:
         vacancy = connection.execute(
@@ -63,23 +62,25 @@ def submit_application(
             """
             select consumed_at
             from hirewise.cv_uploads
-            where id = %s and vacancy_id = %s and guest_session_hash = %s
+            where id = %s and vacancy_id = %s and candidate_id = %s
             for update
             """,
-            (data.upload_id, vacancy_id, session_hash),
+            (data.upload_id, vacancy_id, candidate_id),
         ).fetchone()
 
         if upload is None:
             raise reject(409, "upload_unavailable")
 
-        # Recover the original receipt if the response to a successful save was lost.
         if upload[0] is not None:
             existing = connection.execute(
                 """
                 select id from hirewise.applications
-                where upload_id = %s and normalized_email = lower(btrim(%s))
+                where upload_id = %s
+                  and vacancy_id = %s
+                  and candidate_id = %s
+                  and normalized_email = lower(btrim(%s))
                 """,
-                (data.upload_id, str(data.email)),
+                (data.upload_id, vacancy_id, candidate_id, str(data.email)),
             ).fetchone()
 
             if existing is None:
@@ -112,32 +113,21 @@ def submit_application(
         created = connection.execute(
             """
             insert into hirewise.applications
-                (vacancy_id, upload_id, first_name, last_name, email,
-                 phone_number, cover_letter, linkedin_url)
-            values (%s, %s, %s, %s, %s, %s, %s, %s)
-            on conflict (vacancy_id, normalized_email) do nothing
+                (vacancy_id, upload_id, candidate_id, first_name, last_name,
+                 email, phone_number, cover_letter, linkedin_url)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            on conflict (vacancy_id, candidate_id) do nothing
             returning id
             """,
             (
-                vacancy_id, data.upload_id, data.first_name, data.last_name,
-                str(data.email), data.phone_number or None, data.cover_letter or None,
-                data.linkedin_url or None,
+                vacancy_id, data.upload_id, candidate_id, data.first_name,
+                data.last_name, str(data.email), data.phone_number or None,
+                data.cover_letter or None, data.linkedin_url or None,
             ),
         ).fetchone()
 
         if created is None:
-            same_browser = connection.execute(
-                """
-                select 1 from hirewise.applications as application
-                join hirewise.cv_uploads as upload on upload.id = application.upload_id
-                where application.vacancy_id = %s
-                  and application.normalized_email = lower(btrim(%s))
-                  and upload.guest_session_hash = %s
-                """,
-                (vacancy_id, str(data.email), session_hash),
-            ).fetchone()
-
-            raise reject(409, "already_applied" if same_browser else "submission_conflict")
+            raise reject(409, "already_applied")
 
         connection.execute(
             """
@@ -159,8 +149,8 @@ def submit_application(
 def create_application(
     vacancy_id: UUID,
     data: ApplicationRequest,
-    request: Request,
     response: Response,
+    account: Account = Depends(get_my_account),
 ) -> ApplicationResult:
     if data.linkedin_url:
         try:
@@ -171,14 +161,8 @@ def create_application(
         if url.host not in {"linkedin.com", "www.linkedin.com"}:
             raise reject(422, "invalid_linkedin_url")
 
-    token = request.cookies.get(COOKIE_NAME, "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-        raise reject(409, "upload_unavailable")
-
-    session_hash = hashlib.sha256(token.encode()).hexdigest()
-
     try:
-        application_id, created = submit_application(vacancy_id, data, session_hash)
+        application_id, created = submit_application(vacancy_id, data, account.id)
     except (psycopg.Error, KeyError) as exc:
         logger.error("Application submission failed (%s)", type(exc).__name__)
         raise reject(503, "service_unavailable") from exc
