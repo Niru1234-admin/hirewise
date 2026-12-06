@@ -9,6 +9,9 @@ from pydantic import BaseModel, EmailStr, HttpUrl, StringConstraints
 from account import Account, get_my_account
 from cv_uploads import db_connection
 
+from datetime import datetime
+from psycopg.rows import dict_row
+
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -32,6 +35,11 @@ class ApplicationResult(BaseModel):
     application_id: UUID
     status: Literal["submitted"] = "submitted"
 
+class CandidateApplicationSummary(BaseModel):
+    application_id: UUID
+    vacancy_title: str
+    submitted_at: datetime
+    status: str
 
 def reject(status_code: int, code: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code})
@@ -171,3 +179,34 @@ def create_application(
         response.status_code = 200
 
     return ApplicationResult(application_id=application_id)
+
+def read_candidate_applications(candidate_id: UUID) -> list[dict]:
+    with db_connection() as connection:
+        with connection.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """
+                select
+                    application.id as application_id,
+                    vacancy.title as vacancy_title,
+                    application.submitted_at,
+                    application.status
+                from hirewise.applications as application
+                join hirewise.vacancies as vacancy
+                    on vacancy.id = application.vacancy_id
+                where application.candidate_id = %s
+                order by application.submitted_at desc, application.id desc
+                """,
+                (candidate_id,),
+            )
+            return cursor.fetchall()
+
+
+@router.get("/api/me/applications", response_model=list[CandidateApplicationSummary])
+def list_my_applications(
+    account: Account = Depends(get_my_account),
+) -> list[dict]:
+    try:
+        return read_candidate_applications(account.id)
+    except (psycopg.Error, KeyError) as error:
+        logger.error("Application history lookup failed (%s)", type(error).__name__)
+        raise reject(503, "service_unavailable") from error
