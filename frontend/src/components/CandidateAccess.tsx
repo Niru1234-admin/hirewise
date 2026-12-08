@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react'
-import type { Session } from '@supabase/supabase-js'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { ArrowLeft } from '@untitledui/icons'
+import { isAuthApiError, type Session } from '@supabase/supabase-js'
+import { Button } from '@/components/base/buttons/button'
+import { Input } from '@/components/base/input/input'
 import { supabase } from '../supabase'
 import VacancyDetail from './VacancyDetail'
 import VacancyList from './VacancyList'
 import MyApplications from './MyApplications'
+import './candidate-auth.css'
 
 function CandidateDashboard({
   session,
@@ -98,6 +102,15 @@ function CandidateDashboard({
   )
 }
 
+function validateEmail(value: string, typeMismatch: boolean) {
+  if (!value.trim()) return 'Enter your email address.'
+  return typeMismatch ? 'Enter a valid email address.' : ''
+}
+
+function validatePassword(value: string) {
+  return value ? '' : 'Enter your password.'
+}
+
 export default function CandidateAccess({
   vacancyId,
 }: {
@@ -108,6 +121,10 @@ export default function CandidateAccess({
   const [registering, setRegistering] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [emailError, setEmailError] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const emailInput = useRef<HTMLInputElement>(null)
+  const passwordInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
@@ -129,83 +146,154 @@ export default function CandidateAccess({
     )
   }
 
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+
+    const form = new FormData(event.currentTarget)
+    const email = String(form.get('email') ?? '').trim()
+    const password = String(form.get('password') ?? '')
+    setMessage('')
+
+    const nextEmailError = validateEmail(email, emailInput.current?.validity.typeMismatch ?? false)
+    const nextPasswordError = validatePassword(password)
+    setEmailError(nextEmailError)
+    setPasswordError(nextPasswordError)
+
+    if (nextEmailError || nextPasswordError) {
+      const invalidInput = nextEmailError ? emailInput : passwordInput
+      invalidInput.current?.focus()
+      return
+    }
+
+    setBusy(true)
+
+    try {
+      if (registering) {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: `${window.location.origin}/candidate` },
+        })
+        if (error) throw error
+
+        if (!data.session) {
+          setRegistering(false)
+          setMessage('Check your email for a confirmation link, then sign in.')
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        if (isAuthApiError(error) && (
+          error.code === 'invalid_credentials' ||
+          (!error.code && error.message === 'Invalid login credentials')
+        )) {
+          setMessage('Email or password is incorrect.')
+          return
+        }
+        if (error) throw error
+      }
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <main>
-      <h1>{registering ? 'Create a candidate account' : 'Candidate sign-in'}</h1>
+    <div className="candidate-auth">
+      <header className="candidate-auth__header">
+        <div className="candidate-auth__brand">
+          <span className="candidate-auth__mark" aria-hidden="true">H</span>
+          <div>
+            <strong>HireWise</strong>
+            <span>Surge Global careers</span>
+          </div>
+        </div>
 
-      <form
-        onSubmit={async event => {
-          event.preventDefault()
-          if (busy) return
+        <a className="candidate-auth__back" href="https://surge.global/">
+          <ArrowLeft aria-hidden="true" width={16} height={16} />
+          Back to Surge Global
+        </a>
+      </header>
 
-          const form = new FormData(event.currentTarget)
-          const email = String(form.get('email') ?? '').trim()
-          const password = String(form.get('password') ?? '')
-          setBusy(true)
-          setMessage('')
+      <main className="candidate-auth__layout">
+        <section className="candidate-auth__content" aria-labelledby="candidate-auth-title">
+          <h1 id="candidate-auth-title">
+            {registering ? 'Create a candidate account' : 'Sign in to HireWise'}
+          </h1>
+          {!registering && <p className="candidate-auth__intro">Use the email address you registered with.</p>}
 
-          try {
-            if (registering) {
-              const { data, error } = await supabase.auth.signUp({
-                email,
-                password,
-                options: { emailRedirectTo: `${window.location.origin}/candidate` },
-              })
-              if (error) throw error
+          <form className="candidate-auth__form" noValidate onSubmit={handleSubmit}>
+            <Input
+              ref={emailInput}
+              label="Email address"
+              name="email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              size="lg"
+              isRequired
+              validationBehavior="aria"
+              isInvalid={Boolean(emailError)}
+              hint={emailError}
+              onChange={value => {
+                if (emailError) {
+                  setEmailError(validateEmail(value, emailInput.current?.validity.typeMismatch ?? false))
+                }
+              }}
+              hideRequiredIndicator
+            />
 
-              if (!data.session) {
-                setRegistering(false)
-                setMessage('Check your email for a confirmation link, then sign in.')
-              }
-            } else {
-              const { error } = await supabase.auth.signInWithPassword({ email, password })
-              if (error) throw error
-            }
-          } catch (cause) {
-            setMessage(cause instanceof Error ? cause.message : 'Please try again.')
-          } finally {
-            setBusy(false)
-          }
-        }}
-      >
-        <p>
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="email" required />
-          </label>
-        </p>
-
-        <p>
-          <label>
-            Password
-            <input
+            <Input
+              ref={passwordInput}
+              label="Password"
               name="password"
               type="password"
               autoComplete={registering ? 'new-password' : 'current-password'}
-              required
+              placeholder="Enter your password"
+              size="lg"
+              wrapperClassName="candidate-auth__password"
+              inputClassName="candidate-auth__password-input"
+              isRequired
+              validationBehavior="aria"
+              isInvalid={Boolean(passwordError)}
+              hint={passwordError}
+              onChange={value => {
+                if (passwordError) setPasswordError(validatePassword(value))
+              }}
+              hideRequiredIndicator
             />
-          </label>
-        </p>
 
-        <button type="submit" disabled={busy}>
-          {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}
-        </button>
-      </form>
+            <Button type="submit" size="xl" className="candidate-auth__submit" isDisabled={busy}>
+              {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}
+            </Button>
+          </form>
 
-      {message && <p role="status">{message}</p>}
+          {message && <p className="candidate-auth__message" role="status">{message}</p>}
 
-      <p>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setRegistering(!registering)
-            setMessage('')
-          }}
-        >
-          {registering ? 'Already registered? Sign in' : 'Create a candidate account'}
-        </button>
-      </p>
-    </main>
+          <div className="candidate-auth__switch">
+            <span>{registering ? 'Already registered?' : 'New to HireWise?'}</span>
+            <Button
+              type="button"
+              color="link-color"
+              size="lg"
+              isDisabled={busy}
+              onPress={() => {
+                setRegistering(!registering)
+                setMessage('')
+                setEmailError('')
+                setPasswordError('')
+              }}
+            >
+              {registering ? 'Sign in' : 'Create an account'}
+            </Button>
+          </div>
+        </section>
+
+        <div className="candidate-auth__visual" aria-hidden="true">
+          {/* Add the Blender animation here. */}
+        </div>
+      </main>
+    </div>
   )
 }

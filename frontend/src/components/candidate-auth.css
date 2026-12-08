@@ -1,0 +1,217 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "./base";
+@plugin "tailwindcss-react-aria-components";
+
+@theme inline {
+  --text-md: 1rem;
+  --text-md--line-height: 1.5;
+  --text-color-primary: var(--candidate-auth-heading);
+  --text-color-secondary: var(--candidate-auth-heading);
+  --text-color-tertiary: var(--candidate-auth-secondary);
+  --text-color-placeholder: var(--candidate-auth-secondary);
+  --text-color-error-primary: var(--candidate-auth-brand-hover);
+  --text-color-brand-secondary: var(--candidate-auth-brand);
+  --text-color-brand-secondary_hover: var(--candidate-auth-brand-hover);
+  --color-fg-brand-secondary_alt: var(--candidate-auth-brand);
+  --color-fg-quaternary: var(--candidate-auth-secondary);
+  --color-fg-quaternary_hover: var(--candidate-auth-heading);
+  --color-fg-error-secondary: var(--candidate-auth-brand-hover);
+  --background-color-primary: white;
+  --background-color-brand-solid: var(--candidate-auth-brand);
+  --background-color-brand-solid_hover: var(--candidate-auth-brand-hover);
+  --ring-color-primary: #d8d6dc;
+  --ring-color-brand: var(--candidate-auth-brand);
+  --ring-color-error: var(--candidate-auth-brand-hover);
+  --ring-color-error_subtle: var(--candidate-auth-brand);
+  --outline-color-brand: var(--candidate-auth-brand);
+  --shadow-xs-skeuomorphic: 0 1px 2px rgb(23 23 27 / 15%);
+}
+
+@utility transition-inherit-all {
+  transition-property: inherit;
+  transition-duration: inherit;
+  transition-timing-function: inherit;
+}
+
+/* Limit the control reset to candidate access so other pages keep their defaults. */
+@layer base {
+  .candidate-auth :where(input, button) {
+    border: 0 solid;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+}
+
+.candidate-auth {
+  --candidate-auth-heading: #17171b;
+  --candidate-auth-secondary: #55545d;
+  --candidate-auth-brand: #b91f34;
+  --candidate-auth-brand-hover: #97192c;
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: #fff;
+  color: var(--candidate-auth-heading);
+}
+
+.candidate-auth__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.75rem clamp(1.25rem, 3.5vw, 4rem);
+}
+
+.candidate-auth__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  line-height: 1.2;
+}
+
+.candidate-auth__brand strong {
+  display: block;
+  font-size: 1.125rem;
+}
+
+.candidate-auth__brand div span {
+  color: var(--candidate-auth-secondary);
+  font-size: 0.8125rem;
+}
+
+.candidate-auth__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.375rem;
+  aspect-ratio: 1;
+  border-radius: 0.65rem;
+  background: var(--candidate-auth-brand);
+  color: white;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.candidate-auth__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--candidate-auth-secondary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.candidate-auth__back svg {
+  flex: none;
+}
+
+.candidate-auth__back:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.candidate-auth__layout {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  gap: clamp(1.5rem, 3vw, 3rem);
+  padding: 0 1.5rem 1.5rem;
+}
+
+.candidate-auth__content {
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 26rem);
+  padding-block: 2.5rem clamp(4rem, 12vh, 7rem);
+}
+
+.candidate-auth__content h1 {
+  margin: 0;
+  font-size: clamp(1.875rem, 3vw, 2.375rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.candidate-auth__intro {
+  margin: 0.75rem 0 0;
+  color: var(--candidate-auth-secondary);
+}
+
+.candidate-auth__form {
+  display: grid;
+  gap: 1.25rem;
+  margin-top: 2rem;
+}
+
+.candidate-auth__submit {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.candidate-auth__password-input {
+  padding-inline-end: 3rem;
+}
+
+.candidate-auth__password button:focus-visible {
+  outline: 2px solid var(--candidate-auth-brand);
+  outline-offset: 2px;
+}
+
+.candidate-auth__message {
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: #f9eef0;
+  color: var(--candidate-auth-heading);
+  overflow-wrap: anywhere;
+}
+
+.candidate-auth__switch {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  column-gap: 0.5rem;
+  margin-top: 1.5rem;
+  color: var(--candidate-auth-secondary);
+}
+
+.candidate-auth__visual {
+  border-radius: 1rem;
+  background: #f7edef;
+}
+
+@media (max-width: 48rem) {
+  .candidate-auth__header {
+    padding-block: 1.25rem;
+  }
+
+  .candidate-auth__layout {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 1.25rem;
+  }
+
+  .candidate-auth__content {
+    align-self: start;
+    padding-block: clamp(2.5rem, 9vh, 5rem) 2rem;
+  }
+
+  .candidate-auth__visual {
+    display: none;
+  }
+}
+
+.candidate-auth__form input:is([name="email"], [name="password"]):focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+
+
