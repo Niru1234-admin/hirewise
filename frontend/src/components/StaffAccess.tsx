@@ -1,10 +1,41 @@
-import { useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
+import './staff-auth.css'
 
 type StaffState = 'checking' | 'signed-out' | 'allowed' | 'denied' | 'error'
+
+function validateEmail(value: string, typeMismatch: boolean) {
+  if (!value.trim()) return 'Enter your work email address.'
+  return typeMismatch ? 'Enter a valid email address.' : ''
+}
+
+function validatePassword(value: string) {
+  return value ? '' : 'Enter your password.'
+}
+
+function StaffShell({ children, split = false }: { children: ReactNode; split?: boolean }) {
+  return (
+    <div className="staff-auth">
+      <header className="staff-auth__header">
+        <div className="staff-auth__brand">
+          <span className="staff-auth__mark" aria-hidden="true">H</span>
+          <div>
+            <strong>HireWise</strong>
+            <span>Surge Global careers</span>
+          </div>
+        </div>
+      </header>
+
+      <main className={split ? 'staff-auth__layout' : 'staff-auth__workspace'}>
+        {children}
+        {split && <div className="staff-auth__visual" aria-hidden="true" />}
+      </main>
+    </div>
+  )
+}
 
 export default function StaffAccess({ workspace }: { workspace: boolean }) {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
@@ -12,6 +43,10 @@ export default function StaffAccess({ workspace }: { workspace: boolean }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [emailError, setEmailError] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const emailInput = useRef<HTMLInputElement>(null)
+  const passwordInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
@@ -76,92 +111,142 @@ export default function StaffAccess({ workspace }: { workspace: boolean }) {
   }
 
   if (state === 'checking') {
-    return <main><p role="status">Checking staff access…</p></main>
+    return (
+      <StaffShell>
+        <p className="staff-auth__message staff-auth__message--neutral" role="status">Checking staff access…</p>
+      </StaffShell>
+    )
   }
 
   if (state === 'denied' || state === 'error' || state === 'allowed') {
     return (
-      <main>
+      <StaffShell>
         <h1>
           {state === 'allowed' ? 'Recruiter workspace'
             : state === 'denied' ? 'Access denied'
             : 'Could not verify staff access'}
         </h1>
 
-        {state === 'allowed' && <p>Signed in as {session?.user.email}</p>}
-        {state === 'denied' && <p>This account does not have recruiter access.</p>}
-        {message && <p role="status">{message}</p>}
-
-        {state === 'error' && (
-          <Button onPress={() => {
-            setState('checking')
-            setMessage('')
-            setAttempt(value => value + 1)
-          }}>
-            Try again
-          </Button>
+        {state === 'allowed' && (
+          <p className="staff-auth__intro">Signed in as <strong>{session?.user.email}</strong></p>
         )}
+        {state === 'denied' && (
+          <p className="staff-auth__message">This account does not have recruiter access.</p>
+        )}
+        {message && <p className="staff-auth__message" role="status">{message}</p>}
 
-        <Button onPress={signOut}>Sign out</Button>
-      </main>
+        <div className="staff-auth__actions">
+          {state === 'error' && (
+            <Button size="lg" className="staff-auth__primary" onPress={() => {
+              setState('checking')
+              setMessage('')
+              setAttempt(value => value + 1)
+            }}>
+              Try again
+            </Button>
+          )}
+
+          <Button size="lg" color="secondary" className="staff-auth__secondary" onPress={signOut}>
+            Sign out
+          </Button>
+        </div>
+      </StaffShell>
     )
   }
 
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+
+    const values = new FormData(event.currentTarget)
+    const email = String(values.get('email') ?? '').trim()
+    const password = String(values.get('password') ?? '')
+    setMessage('')
+
+    const nextEmailError = validateEmail(email, emailInput.current?.validity.typeMismatch ?? false)
+    const nextPasswordError = validatePassword(password)
+    setEmailError(nextEmailError)
+    setPasswordError(nextPasswordError)
+
+    if (nextEmailError || nextPasswordError) {
+      const invalidInput = nextEmailError ? emailInput : passwordInput
+      invalidInput.current?.focus()
+      return
+    }
+
+    setBusy(true)
+
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      })
+
+      if (error) {
+        setMessage(
+          error.code === 'invalid_credentials'
+            ? 'Email or password is incorrect.'
+            : 'Sign-in failed. Please try again.',
+        )
+      }
+    } catch {
+      setMessage('Could not reach the sign-in service.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <main>
-      <h1>Staff sign-in</h1>
-      <p>Use the work account provided by your administrator.</p>
+    <StaffShell split>
+      <section className="staff-auth__content" aria-labelledby="staff-auth-title">
+        <h1 id="staff-auth-title">Staff sign-in</h1>
+        <p className="staff-auth__intro">Use the work account provided by your administrator.</p>
 
-      <form onSubmit={async event => {
-        event.preventDefault()
-        if (busy) return
+        <form className="staff-auth__form" noValidate onSubmit={handleSubmit}>
+          <Input
+            ref={emailInput}
+            name="email"
+            type="email"
+            label="Work email"
+            autoComplete="email"
+            size="lg"
+            wrapperClassName="staff-auth__field"
+            isRequired
+            validationBehavior="aria"
+            isInvalid={Boolean(emailError)}
+            hint={emailError}
+            onChange={value => {
+              if (emailError) {
+                setEmailError(validateEmail(value, emailInput.current?.validity.typeMismatch ?? false))
+              }
+            }}
+            hideRequiredIndicator
+          />
+          <Input
+            ref={passwordInput}
+            name="password"
+            type="password"
+            label="Password"
+            autoComplete="current-password"
+            size="lg"
+            wrapperClassName="staff-auth__field"
+            inputClassName="staff-auth__password"
+            isRequired
+            validationBehavior="aria"
+            isInvalid={Boolean(passwordError)}
+            hint={passwordError}
+            onChange={value => {
+              if (passwordError) setPasswordError(validatePassword(value))
+            }}
+            hideRequiredIndicator
+          />
+          <Button type="submit" size="xl" className="staff-auth__primary staff-auth__submit" isDisabled={busy}>
+            {busy ? 'Signing in…' : 'Sign in'}
+          </Button>
+        </form>
 
-        const values = new FormData(event.currentTarget)
-        const email = String(values.get('email') ?? '').trim()
-        const password = String(values.get('password') ?? '')
-
-        setBusy(true)
-        setMessage('')
-
-        try {
-          const { error } = await supabase.auth.signInWithPassword({
-            email,
-            password,
-          })
-
-          if (error) {
-            setMessage(
-              error.code === 'invalid_credentials'
-                ? 'Email or password is incorrect.'
-                : 'Sign-in failed. Please try again.',
-            )
-          }
-        } catch {
-          setMessage('Could not reach the sign-in service.')
-        } finally {
-          setBusy(false)
-        }
-      }}>
-        <Input
-          name="email"
-          type="email"
-          label="Work email"
-          autoComplete="email"
-          isRequired
-        />
-        <Input
-          name="password"
-          type="password"
-          label="Password"
-          autoComplete="current-password"
-          isRequired
-        />
-        <Button type="submit" isDisabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
-        </Button>
-      </form>
-
-      {message && <p role="alert">{message}</p>}
-    </main>
+        {message && <p className="staff-auth__message" role="alert">{message}</p>}
+      </section>
+    </StaffShell>
   )
 }
