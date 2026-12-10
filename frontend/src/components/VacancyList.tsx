@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
+import { ChevronRight } from '@untitledui/icons'
+import { Button } from '@/components/base/buttons/button'
 
 type Vacancy = {
   id: string
   title: string
-  description: string
-  deadline: string
+  deadline?: string | null
 }
 
 type VacancyState =
@@ -18,7 +19,7 @@ const deadlineFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo',
 })
 
-export default function VacancyList({ accessToken}: { accessToken: string }) {
+export default function VacancyList({ accessToken }: { accessToken: string }) {
   const [state, setState] = useState<VacancyState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -28,8 +29,8 @@ export default function VacancyList({ accessToken}: { accessToken: string }) {
     async function loadVacancies() {
       try {
         const response = await fetch('/api/vacancies', {
-            headers: { Authorization: `Bearer ${accessToken}` },
-            signal: controller.signal,
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: controller.signal,
         })
 
         if (!response.ok) {
@@ -57,45 +58,52 @@ export default function VacancyList({ accessToken}: { accessToken: string }) {
     setAttempt(previous => previous + 1)
   }
 
+  if (state.status === 'loading') {
+    return <p className="candidate-dashboard__state" role="status">Loading open roles…</p>
+  }
+
+  if (state.status === 'error') {
+    return (
+      <div className="candidate-dashboard__state">
+        <p role="alert">Couldn’t load open roles.</p>
+        <Button color="tertiary" className="candidate-dashboard__action" onPress={retry}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+
+  if (state.vacancies.length === 0) {
+    return <p className="candidate-dashboard__state" role="status">No open roles right now.</p>
+  }
+
   return (
-    <section id="openings" className="openings" aria-labelledby="openings-title">
-      <h2 id="openings-title">Current openings</h2>
+    <ul className="candidate-dashboard__vacancies" aria-labelledby="candidate-view-title" role="list">
+      {state.vacancies.map(vacancy => {
+        const deadline = vacancy.deadline ? new Date(vacancy.deadline) : null
 
-      {state.status === 'loading' && (
-        <p role="status">Loading open roles…</p>
-      )}
-
-      {state.status === 'error' && (
-        <div>
-          <p role="alert">We couldn’t load the openings.</p>
-          <button type="button" onClick={retry}>Try again</button>
-        </div>
-      )}
-
-      {state.status === 'ready' && state.vacancies.length === 0 && (
-        <p>No open roles at the moment.</p>
-      )}
-
-      {state.status === 'ready' && state.vacancies.map(vacancy => (
-        <details className="vacancy" key={vacancy.id}>
-          <summary>{vacancy.title}</summary>
-          <p className="description">{vacancy.description}</p>
-          <p>
-            <strong>Applications close </strong>
-            <time dateTime={vacancy.deadline}>
-              {deadlineFormatter.format(new Date(vacancy.deadline))}
-              {' (Sri Lanka time)'}
-            </time>
-          </p>
-
-          <a
-            className="vacancy-detail-link"
-            href={`/careers/vacancies/${encodeURIComponent(vacancy.id)}`}
-          >
-            View details
-          </a>
-        </details>
-      ))}
-    </section>
+        return (
+          <li key={vacancy.id}>
+            <Button
+              href={`/careers/vacancies/${encodeURIComponent(vacancy.id)}`}
+              color="tertiary"
+              className="candidate-dashboard__vacancy-link"
+              aria-labelledby={`vacancy-title-${vacancy.id}`}
+              iconTrailing={<ChevronRight aria-hidden="true" />}
+            >
+              <span id={`vacancy-title-${vacancy.id}`} className="candidate-dashboard__vacancy-title">
+                {vacancy.title}
+              </span>
+              {deadline && Number.isFinite(deadline.getTime()) && (
+                <span className="candidate-dashboard__meta">
+                  Closes <time dateTime={vacancy.deadline ?? undefined}>{deadlineFormatter.format(deadline)}</time>
+                  {' (Sri Lanka time)'}
+                </span>
+              )}
+            </Button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

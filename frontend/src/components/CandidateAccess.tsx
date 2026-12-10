@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { ArrowLeft } from '@untitledui/icons'
+import { ArrowLeft, Briefcase01, File02, LogOut01 } from '@untitledui/icons'
 import { isAuthApiError, type Session } from '@supabase/supabase-js'
 import { Button } from '@/components/base/buttons/button'
 import { Input } from '@/components/base/input/input'
@@ -8,6 +8,7 @@ import VacancyDetail from './VacancyDetail'
 import VacancyList from './VacancyList'
 import MyApplications from './MyApplications'
 import './candidate-auth.css'
+import './candidate-dashboard.css'
 
 function CandidateDashboard({
   session,
@@ -63,6 +64,85 @@ function CandidateDashboard({
     if (error) setError(error.message)
   }
 
+  if (!vacancyId) {
+    const applications = new URLSearchParams(window.location.search).get('view') === 'applications'
+    const title = applications ? 'My applications' : 'Open roles'
+
+    return (
+      <div className="candidate-dashboard">
+        <a className="candidate-dashboard__skip" href="#candidate-content">Skip to content</a>
+        <header className="candidate-dashboard__rail">
+          <div className="candidate-dashboard__brand">
+            <span className="candidate-dashboard__mark" aria-hidden="true">H</span>
+            <div>
+              <strong>HireWise</strong>
+              <span>Surge Global careers</span>
+            </div>
+          </div>
+
+          <nav className="candidate-dashboard__nav" aria-label="Candidate dashboard">
+            <Button
+              href="/candidate"
+              color="tertiary"
+              className="candidate-dashboard__nav-link"
+              aria-current={applications ? undefined : 'page'}
+              iconLeading={<Briefcase01 aria-hidden="true" />}
+            >
+              Open roles
+            </Button>
+            <Button
+              href="/candidate?view=applications"
+              color="tertiary"
+              className="candidate-dashboard__nav-link"
+              aria-current={applications ? 'page' : undefined}
+              iconLeading={<File02 aria-hidden="true" />}
+            >
+              My applications
+            </Button>
+          </nav>
+
+          <div className="candidate-dashboard__account">
+            {email && <p>{email}</p>}
+            <Button
+              color="tertiary"
+              className="candidate-dashboard__action candidate-dashboard__sign-out"
+              iconLeading={<LogOut01 aria-hidden="true" />}
+              onPress={signOut}
+            >
+              Sign out
+            </Button>
+          </div>
+        </header>
+
+        <main className="candidate-dashboard__main" id="candidate-content" tabIndex={-1}>
+          <h1 id="candidate-view-title">{title}</h1>
+          {error ? (
+            <div className="candidate-dashboard__state">
+              <p role="alert">{error}</p>
+              <Button
+                color="tertiary"
+                className="candidate-dashboard__action"
+                onPress={() => {
+                  setEmail('')
+                  setError('')
+                  setAttempt(value => value + 1)
+                }}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : !email ? (
+            <p className="candidate-dashboard__state" role="status">Loading your account…</p>
+          ) : applications ? (
+            <MyApplications accessToken={accessToken} />
+          ) : (
+            <VacancyList accessToken={accessToken} />
+          )}
+        </main>
+      </div>
+    )
+  }
+
   return (
     <>
       <header>
@@ -85,18 +165,11 @@ function CandidateDashboard({
       </header>
 
       {email && !error && (
-        vacancyId ? (
-          <VacancyDetail
-            key={vacancyId}
-            id={vacancyId}
-            accessToken={accessToken}
-          />
-        ) : (
-          <main>
-            <VacancyList accessToken={accessToken} />
-            <MyApplications accessToken={session.access_token} />
-          </main>
-        )
+        <VacancyDetail
+          key={vacancyId}
+          id={vacancyId}
+          accessToken={accessToken}
+        />
       )}
     </>
   )
