@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import { Button } from '@/components/base/buttons/button'
+import { CandidateStatusBadge } from './CandidateStatusBadge'
 
 type ApplicationSummary = {
   application_id: string
   vacancy_title: string
-  submitted_at: string
-  status: string
+  submitted_at?: string | null
+  status?: string | null
 }
 
 type HistoryState =
@@ -16,11 +18,6 @@ const submittedDate = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium',
   timeZone: 'Asia/Colombo',
 })
-
-function displayStatus(status: string) {
-  const words = status.replace(/[_-]/g, ' ').trim()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
 
 export default function MyApplications({
   accessToken,
@@ -40,27 +37,23 @@ export default function MyApplications({
           signal: controller.signal,
         })
 
-        if (!response.ok) {
-          throw new Error(
-            response.status === 401
-              ? 'Your session has expired. Please sign in again.'
-              : 'We couldn’t load your applications. Please try again.',
-          )
+        if (controller.signal.aborted) return
+
+        if (response.status === 401) {
+          setState({ kind: 'error', message: 'Your session has expired. Please sign in again.' })
+          return
         }
+
+        if (!response.ok) throw new Error('Application request failed')
 
         const applications: ApplicationSummary[] = await response.json()
 
         if (!controller.signal.aborted) {
           setState({ kind: 'ready', applications })
         }
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) {
-          setState({
-            kind: 'error',
-            message: error instanceof Error
-              ? error.message
-              : 'We couldn’t load your applications. Please try again.',
-          })
+          setState({ kind: 'error', message: 'Couldn’t load your applications.' })
         }
       }
     }
@@ -74,41 +67,76 @@ export default function MyApplications({
     setAttempt(previous => previous + 1)
   }
 
+  if (state.kind === 'loading') {
+    return <p className="candidate-dashboard__state" role="status">Loading applications…</p>
+  }
+
+  if (state.kind === 'error') {
+    return (
+      <div className="candidate-dashboard__state">
+        <p role="alert">{state.message}</p>
+        <Button color="tertiary" className="candidate-dashboard__action" onPress={retry}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+
+  if (state.applications.length === 0) {
+    return (
+      <div className="candidate-dashboard__state">
+        <p role="status">You haven’t applied for any roles yet.</p>
+        <Button href="/candidate" color="tertiary" className="candidate-dashboard__action">
+          Browse open roles
+        </Button>
+      </div>
+    )
+  }
+
+  const rows = state.applications.map(application => {
+    const timestamp = application.submitted_at
+    const date = timestamp ? new Date(timestamp) : null
+
+    return {
+      id: application.application_id,
+      title: application.vacancy_title,
+      date: date && Number.isFinite(date.getTime())
+        ? <time dateTime={timestamp ?? undefined}>{submittedDate.format(date)}</time>
+        : null,
+      status: application.status === 'submitted' ? 'Submitted' : 'Status unavailable',
+    }
+  })
+  const hasDates = rows.some(row => row.date !== null)
+
   return (
-    <section aria-labelledby="my-applications-heading">
-      <h2 id="my-applications-heading">My applications</h2>
-
-      {state.kind === 'loading' && (
-        <p role="status">Loading your applications…</p>
-      )}
-
-      {state.kind === 'error' && (
-        <>
-          <p role="alert">{state.message}</p>
-          <button type="button" onClick={retry}>Try again</button>
-        </>
-      )}
-
-      {state.kind === 'ready' && state.applications.length === 0 && (
-        <p>You haven’t submitted any applications yet.</p>
-      )}
-
-      {state.kind === 'ready' && state.applications.length > 0 && (
-        <ul>
-          {state.applications.map(application => (
-            <li key={application.application_id}>
-              <h3>{application.vacancy_title}</h3>
-              <p>
-                Submitted on{' '}
-                <time dateTime={application.submitted_at}>
-                  {submittedDate.format(new Date(application.submitted_at))}
-                </time>
-              </p>
-              <p>Status: {displayStatus(application.status)}</p>
-            </li>
+    <div className="candidate-dashboard__applications">
+      <table className="candidate-dashboard__table" aria-labelledby="candidate-view-title">
+        <thead>
+          <tr>
+            <th scope="col">Role</th>
+            {hasDates && <th scope="col">Submitted</th>}
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.id}>
+              <th scope="row">{row.title}</th>
+              {hasDates && <td className="candidate-dashboard__meta">{row.date ?? '—'}</td>}
+              <td><CandidateStatusBadge>{row.status}</CandidateStatusBadge></td>
+            </tr>
           ))}
-        </ul>
-      )}
-    </section>
+        </tbody>
+      </table>
+      <ul className="candidate-dashboard__application-list" aria-labelledby="candidate-view-title" role="list">
+        {rows.map(row => (
+          <li key={row.id}>
+            <p className="candidate-dashboard__application-title">{row.title}</p>
+            {row.date && <p className="candidate-dashboard__meta">Submitted {row.date}</p>}
+            <CandidateStatusBadge>{row.status}</CandidateStatusBadge>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
