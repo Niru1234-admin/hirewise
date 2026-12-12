@@ -1,0 +1,89 @@
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+
+from account import Account, get_my_account
+from main import app
+
+RECRUITER_ID = UUID(int=1)
+VACANCY_ID = UUID(int=2)
+APPLICATION_ID = UUID(int=3)
+CANDIDATE_ID = UUID(int=4)
+VACANCIES_URL = "/api/staff/recruiter/vacancies"
+APPLICANTS_URL = f"{VACANCIES_URL}/{VACANCY_ID}/applicants"
+
+
+class RecruiterApplicantsTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+        self.db = self.enterContext(patch("staff.db_connection"))
+        self.execute = self.db.return_value.__enter__.return_value.execute
+
+    def sign_in(self, user_id, is_recruiter):
+        account = Account(id=user_id, email="test@example.com")
+        self.enterContext(
+            patch.dict(app.dependency_overrides, {get_my_account: lambda: account})
+        )
+        self.execute.return_value.fetchone.return_value = (1,) if is_recruiter else None
+
+    def test_signed_out_never_reaches_database(self):
+        for url in (VACANCIES_URL, APPLICANTS_URL):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 401)
+        self.db.assert_not_called()
+
+    def test_candidate_cannot_read_recruiter_data(self):
+        self.sign_in(CANDIDATE_ID, is_recruiter=False)
+        for url in (VACANCIES_URL, APPLICANTS_URL):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.execute.call_count, 2)
+
+    def test_vacancy_picker_uses_verified_recruiter_id(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchall.return_value = [(VACANCY_ID, "Demo role")]
+
+        response = self.client.get(VACANCIES_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [{"id": str(VACANCY_ID), "title": "Demo role"}])
+        self.assertEqual(self.execute.call_args.args[1], (RECRUITER_ID,))
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_applicants_are_queried_for_recruiter_and_vacancy(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        submitted_at = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+        self.execute.return_value.fetchall.return_value = [
+            (APPLICATION_ID, "Demo Candidate", submitted_at, "submitted")
+        ]
+
+        response = self.client.get(APPLICANTS_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.execute.call_args.args[1], (RECRUITER_ID, VACANCY_ID))
+        self.assertEqual(response.json()[0]["application_id"], str(APPLICATION_ID))
+        self.assertEqual(response.json()[0]["status"], "submitted")
+        self.assertEqual(set(response.json()[0]), {
+            "application_id", "candidate_name", "submitted_at", "status"
+        })
+
+    def test_assigned_empty_vacancy_returns_empty_list(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchall.return_value = [(None, None, None, None)]
+
+        response = self.client.get(APPLICANTS_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+    def test_vacancy_without_assignment_returns_404(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchall.return_value = []
+
+        response = self.client.get(APPLICANTS_URL)
+
+        self.assertEqual(response.status_code, 404)
