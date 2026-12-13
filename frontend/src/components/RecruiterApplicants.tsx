@@ -119,7 +119,15 @@ function ApplicantStageDetail({
         Application details
       </h3>
 
-      <Button onPress={onBack}>Back to applicants</Button>
+      <button
+
+      type="button"
+      onClick={onBack}
+      className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2"
+      >
+        Back to applicants
+      </button>
+
 
       {state.kind === 'loading' && <p role="status">Loading application details…</p>}
       {state.kind === 'error' && <LoadError message={state.message} retry={retry} />}
