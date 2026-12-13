@@ -19,6 +19,12 @@ const submittedDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo',
 })
 
+const applicationStatusLabels = new Map<string, string>([
+  ['submitted', 'Submitted'],
+  ['screening', 'Screening'],
+  ['shortlisted', 'Shortlisted'],
+])
+
 export default function MyApplications({
   accessToken,
 }: {
@@ -103,7 +109,7 @@ export default function MyApplications({
       date: date && Number.isFinite(date.getTime())
         ? <time dateTime={timestamp ?? undefined}>{submittedDate.format(date)}</time>
         : null,
-      status: application.status === 'submitted' ? 'Submitted' : 'Status unavailable',
+      status: applicationStatusLabels.get(application.status ?? '') ?? 'Status unavailable',
     }
   })
   const hasDates = rows.some(row => row.date !== null)
