@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
+import RecruiterApplicants from './RecruiterApplicants'
 import './staff-auth.css'
 
 type StaffState = 'checking' | 'signed-out' | 'allowed' | 'denied' | 'error'
@@ -129,6 +130,12 @@ export default function StaffAccess({ workspace }: { workspace: boolean }) {
 
         {state === 'allowed' && (
           <p className="staff-auth__intro">Signed in as <strong>{session?.user.email}</strong></p>
+        )}
+        {workspace && state === 'allowed' && session && (
+          <RecruiterApplicants
+            key={session.user.id}
+            accessToken={session.access_token}
+          />
         )}
         {state === 'denied' && (
           <p className="staff-auth__message">This account does not have recruiter access.</p>
