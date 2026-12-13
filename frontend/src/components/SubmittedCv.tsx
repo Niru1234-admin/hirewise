@@ -78,7 +78,7 @@ export default function SubmittedCv({ path, accessToken }: SubmittedCvProps) {
           </a>
         </>
       ) : (
-        <Button onPress={openCv} isDisabled={loading}>
+        <Button className="staff-auth__primary" onPress={openCv} isDisabled={loading}>
           {loading ? 'Loading CV…' : 'View submitted CV'}
         </Button>
       )}
