@@ -1,10 +1,11 @@
 import logging
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from account import Account, get_my_account
 from cv_uploads import db_connection
@@ -199,3 +200,94 @@ def get_vacancy_applicant_detail(
         vacancy_id=found_vacancy_id,
         vacancy_title=vacancy_title,
     )
+
+class ApplicantStageChange(BaseModel):
+    expected_status: Literal["submitted", "screening"]
+    status: Literal["screening", "shortlisted"]
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ApplicantStageResult(BaseModel):
+    status: Literal["screening", "shortlisted"]
+
+
+NEXT_APPLICATION_STAGE = {
+    "submitted": "screening",
+    "screening": "shortlisted",
+}
+
+
+@router.patch(
+    "/api/staff/recruiter/vacancies/{vacancy_id}/applicants/{application_id}/stage",
+    response_model=ApplicantStageResult,
+)
+def update_vacancy_applicant_stage(
+    vacancy_id: UUID,
+    application_id: UUID,
+    change: ApplicantStageChange,
+    response: Response,
+    recruiter: Account = Depends(require_recruiter),
+):
+    reason = change.reason.strip()
+    if not reason:
+        raise HTTPException(422, "Enter a reason for the stage change.")
+
+    if NEXT_APPLICATION_STAGE[change.expected_status] != change.status:
+        raise HTTPException(422, "Choose the next recruitment stage.")
+
+    try:
+        with db_connection() as connection, connection.transaction():
+            row = connection.execute(
+                """
+                select application.status::text
+                from hirewise.recruiter_vacancy_assignments as assignment
+                join hirewise.applications as application
+                  on application.vacancy_id = assignment.vacancy_id
+                where assignment.recruiter_id = %s
+                  and assignment.vacancy_id = %s
+                  and application.id = %s
+                for update of application
+                for key share of assignment
+                """,
+                (recruiter.id, vacancy_id, application_id),
+            ).fetchone()
+
+            if row is None:
+                raise HTTPException(404, "Application not found.")
+
+            current_status = row[0]
+            if current_status != change.expected_status:
+                raise HTTPException(
+                    409, "This application stage has changed. Reload and try again."
+                )
+
+            connection.execute(
+                """
+                update hirewise.applications
+                set status = %s
+                where id = %s
+                """,
+                (change.status, application_id),
+            )
+
+            connection.execute(
+                """
+                insert into hirewise.application_stage_history (
+                    application_id, changed_by, previous_status, new_status, reason
+                )
+                values (%s, %s, %s, %s, %s)
+                """,
+                (
+                    application_id,
+                    recruiter.id,
+                    current_status,
+                    change.status,
+                    reason,
+                ),
+            )
+    except (psycopg.Error, KeyError) as error:
+        logger.error("Application stage update failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Could not save the application stage.") from error
+
+    response.headers["Cache-Control"] = "no-store"
+    return ApplicantStageResult(status=change.status)

@@ -16,6 +16,13 @@ VACANCIES_URL = "/api/staff/recruiter/vacancies"
 APPLICANTS_URL = f"{VACANCIES_URL}/{VACANCY_ID}/applicants"
 APPLICANT_DETAIL_URL = f"{APPLICANTS_URL}/{APPLICATION_ID}"
 
+APPLICANT_STAGE_URL = f"{APPLICANT_DETAIL_URL}/stage"
+STAGE_CHANGE = {
+    "expected_status": "submitted",
+    "status": "screening",
+    "reason": "Ready for screening.",
+}
+
 
 class RecruiterApplicantsTests(unittest.TestCase):
     def setUp(self):
@@ -124,3 +131,56 @@ class RecruiterApplicantsTests(unittest.TestCase):
             self.execute.call_args.args[1],
             (RECRUITER_ID, other_vacancy_id, APPLICATION_ID),
         )
+
+    def test_recruiter_can_change_stage_and_record_reason(self):
+            self.sign_in(RECRUITER_ID, is_recruiter=True)
+            self.execute.return_value.fetchone.side_effect = [(1,), ("submitted",)]
+
+            response = self.client.patch(APPLICANT_STAGE_URL, json=STAGE_CHANGE)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"status": "screening"})
+            self.assertEqual(
+                self.execute.call_args_list[-2].args[1],
+                ("screening", APPLICATION_ID),
+            )
+            self.assertEqual(
+                self.execute.call_args_list[-1].args[1],
+                (APPLICATION_ID, RECRUITER_ID, "submitted", "screening", "Ready for screening."),
+            )
+
+    def test_stage_change_returns_409_when_stage_is_stale(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchone.side_effect = [(1,), ("screening",)]
+
+        response = self.client.patch(APPLICANT_STAGE_URL, json=STAGE_CHANGE)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.execute.call_count, 2)
+
+    def test_stage_change_returns_404_outside_assignment(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchone.side_effect = [(1,), None]
+
+        response = self.client.patch(APPLICANT_STAGE_URL, json=STAGE_CHANGE)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.execute.call_count, 2)
+
+    def test_stage_change_rejects_skipped_stage_and_blank_reason(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        for payload in (
+            {**STAGE_CHANGE, "status": "shortlisted"},
+            {**STAGE_CHANGE, "reason": "   "},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.patch(APPLICANT_STAGE_URL, json=payload)
+                self.assertEqual(response.status_code, 422)
+
+    def test_stage_change_requires_recruiter_account(self):
+        response = self.client.patch(APPLICANT_STAGE_URL, json=STAGE_CHANGE)
+        self.assertEqual(response.status_code, 401)
+
+        self.sign_in(CANDIDATE_ID, is_recruiter=False)
+        response = self.client.patch(APPLICANT_STAGE_URL, json=STAGE_CHANGE)
+        self.assertEqual(response.status_code, 403)
