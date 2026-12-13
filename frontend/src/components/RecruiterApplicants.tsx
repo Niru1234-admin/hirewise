@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from './base/buttons/button'
 
 type Vacancy = { id: string; title: string }
@@ -10,6 +10,11 @@ type Applicant = {
   status: string
 }
 
+type ApplicantDetail = Applicant & {
+  vacancy_id: string
+  vacancy_title: string
+}
+
 type LoadState<T> =
   | { kind: 'loading' }
   | { kind: 'ready'; data: T }
@@ -19,7 +24,7 @@ const vacanciesPath = '/api/staff/recruiter/vacancies'
 const requestErrors: Partial<Record<number, string>> = {
   401: 'Your session expired. Please sign in again.',
   403: 'This account does not have recruiter access.',
-  404: 'This vacancy is no longer available to your account.',
+  404: 'The requested vacancy or application is unavailable.',
 }
 const submissionDate = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium',
@@ -81,12 +86,104 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   )
 }
 
+function ApplicantStageDetail({
+  vacancyId,
+  applicationId,
+  accessToken,
+  onBack,
+}: {
+  vacancyId: string
+  applicationId: string
+  accessToken: string
+  onBack: () => void
+}) {
+  const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants/${encodeURIComponent(applicationId)}`
+  const { state, retry } = useRecruiterData<ApplicantDetail>(path, accessToken)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
+
+  return (
+    <section
+      className="space-y-4 rounded-md border p-4"
+      aria-labelledby="application-detail-title"
+    >
+      <h3
+        id="application-detail-title"
+        ref={heading}
+        tabIndex={-1}
+        className="font-semibold"
+      >
+        Application details
+      </h3>
+
+      <button
+
+      type="button"
+      onClick={onBack}
+      className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2"
+      >
+        Back to applicants
+      </button>
+
+
+      {state.kind === 'loading' && <p role="status">Loading application details…</p>}
+      {state.kind === 'error' && <LoadError message={state.message} retry={retry} />}
+
+      {state.kind === 'ready' && (
+        <dl className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <dt>Current stage</dt>
+            <dd className="font-semibold capitalize">
+              {state.data.status.replace(/_/g, ' ')}
+            </dd>
+          </div>
+          <div>
+            <dt>Applicant</dt>
+            <dd className="[overflow-wrap:anywhere]">{state.data.candidate_name}</dd>
+          </div>
+          <div>
+            <dt>Vacancy</dt>
+            <dd>{state.data.vacancy_title}</dd>
+          </div>
+          <div>
+            <dt>Submitted (Sri Lanka time)</dt>
+            <dd>
+              <time dateTime={state.data.submitted_at}>
+                {submissionDate.format(new Date(state.data.submitted_at))}
+              </time>
+            </dd>
+          </div>
+        </dl>
+      )}
+    </section>
+  )
+}
+
 function ApplicantList({
   vacancyId,
   accessToken,
 }: { vacancyId: string; accessToken: string }) {
   const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants`
   const { state, retry } = useRecruiterData<Applicant[]>(path, accessToken)
+  const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
+  const returnFocusTo = useRef<string | null>(null)
+
+  if (selectedApplicationId) {
+    return (
+      <ApplicantStageDetail
+        vacancyId={vacancyId}
+        applicationId={selectedApplicationId}
+        accessToken={accessToken}
+        onBack={() => {
+          returnFocusTo.current = selectedApplicationId
+          setSelectedApplicationId(null)
+        }}
+      />
+    )
+  }
 
   if (state.kind === 'loading') return <p role="status">Loading applicants…</p>
   if (state.kind === 'error') return <LoadError message={state.message} retry={retry} />
@@ -109,7 +206,19 @@ function ApplicantList({
           {state.data.map(applicant => (
             <tr className="border-b align-top" key={applicant.application_id}>
               <td className="px-2 py-2 [overflow-wrap:anywhere]">
-                {applicant.candidate_name}
+                <button
+                  type="button"
+                  className="cursor-pointer text-left underline underline-offset-2 focus-visible:outline-2"
+                  ref={button => {
+                    if (button && returnFocusTo.current === applicant.application_id) {
+                      returnFocusTo.current = null
+                      button.focus()
+                    }
+                  }}
+                  onClick={() => setSelectedApplicationId(applicant.application_id)}
+                >
+                  {applicant.candidate_name}
+                </button>
               </td>
               <td className="px-2 py-2">
                 <time dateTime={applicant.submitted_at}>

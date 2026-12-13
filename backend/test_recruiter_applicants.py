@@ -14,6 +14,7 @@ APPLICATION_ID = UUID(int=3)
 CANDIDATE_ID = UUID(int=4)
 VACANCIES_URL = "/api/staff/recruiter/vacancies"
 APPLICANTS_URL = f"{VACANCIES_URL}/{VACANCY_ID}/applicants"
+APPLICANT_DETAIL_URL = f"{APPLICANTS_URL}/{APPLICATION_ID}"
 
 
 class RecruiterApplicantsTests(unittest.TestCase):
@@ -31,17 +32,17 @@ class RecruiterApplicantsTests(unittest.TestCase):
         self.execute.return_value.fetchone.return_value = (1,) if is_recruiter else None
 
     def test_signed_out_never_reaches_database(self):
-        for url in (VACANCIES_URL, APPLICANTS_URL):
+        for url in (VACANCIES_URL, APPLICANTS_URL, APPLICANT_DETAIL_URL):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 401)
         self.db.assert_not_called()
 
     def test_candidate_cannot_read_recruiter_data(self):
         self.sign_in(CANDIDATE_ID, is_recruiter=False)
-        for url in (VACANCIES_URL, APPLICANTS_URL):
+        for url in (VACANCIES_URL, APPLICANTS_URL, APPLICANT_DETAIL_URL):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 403)
-        self.assertEqual(self.execute.call_count, 2)
+        self.assertEqual(self.execute.call_count, 3)
 
     def test_vacancy_picker_uses_verified_recruiter_id(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
@@ -87,3 +88,39 @@ class RecruiterApplicantsTests(unittest.TestCase):
         response = self.client.get(APPLICANTS_URL)
 
         self.assertEqual(response.status_code, 404)
+
+    def test_recruiter_can_read_an_applications_current_stage(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        submitted_at = datetime(2026, 12, 12, 9, tzinfo=timezone.utc)
+        self.execute.return_value.fetchone.side_effect = [
+            (1,),
+            (
+                APPLICATION_ID, "Demo Candidate", submitted_at,
+                "screening", VACANCY_ID, "Demo role",
+            ),
+        ]
+
+        response = self.client.get(APPLICANT_DETAIL_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "screening")
+        self.assertEqual(response.json()["application_id"], str(APPLICATION_ID))
+        self.assertEqual(response.json()["vacancy_title"], "Demo role")
+        self.assertEqual(
+            self.execute.call_args.args[1], (RECRUITER_ID, VACANCY_ID, APPLICATION_ID)
+        )
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_application_detail_returns_404_when_outside_scope(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchone.side_effect = [(1,), None]
+        other_vacancy_id = UUID(int=5)
+        url = f"{VACANCIES_URL}/{other_vacancy_id}/applicants/{APPLICATION_ID}"
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            self.execute.call_args.args[1],
+            (RECRUITER_ID, other_vacancy_id, APPLICATION_ID),
+        )
