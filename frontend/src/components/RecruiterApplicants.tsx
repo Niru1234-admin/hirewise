@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button } from './base/buttons/button'
+import SubmittedCv from './SubmittedCv'
 
 type Vacancy = { id: string; title: string }
 
@@ -234,6 +235,13 @@ function ApplicantStageDetail({
             </dd>
           </div>
         </dl>
+      )}
+      {state.kind === 'ready' && (
+        <SubmittedCv
+          key={applicationId}
+          path={`${path}/cv`}
+          accessToken={accessToken}
+        />
       )}
 
       {saveError && <p role="alert">{saveError}</p>}
