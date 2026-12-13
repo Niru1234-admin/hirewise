@@ -253,9 +253,13 @@ function ApplicantStageDetail({
             disabled={saving}
           />
           <div>
-            <Button type="submit" isDisabled={saving || !reason.trim()}>
+            <button
+              type="submit"
+              disabled={saving || !reason.trim()}
+              className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2 disabled:opacity-50"
+            >
               {saving ? 'Saving…' : nextAction.label}
-            </Button>
+            </button>
           </div>
         </form>
       )}
