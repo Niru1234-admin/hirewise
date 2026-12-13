@@ -137,3 +137,65 @@ def list_vacancy_applicants(
         for application_id, candidate_name, submitted_at, status in rows
         if application_id is not None
     ]
+
+
+class VacancyApplicantDetail(VacancyApplicant):
+    vacancy_id: UUID
+    vacancy_title: str
+
+
+@router.get(
+    "/api/staff/recruiter/vacancies/{vacancy_id}/applicants/{application_id}",
+    response_model=VacancyApplicantDetail,
+)
+def get_vacancy_applicant_detail(
+    vacancy_id: UUID,
+    application_id: UUID,
+    response: Response,
+    recruiter: Account = Depends(require_recruiter),
+) -> VacancyApplicantDetail:
+    try:
+        with db_connection() as connection:
+            row = connection.execute(
+                """
+                select application.id,
+                       application.first_name || ' ' || application.last_name,
+                       application.submitted_at,
+                       application.status,
+                       vacancy.id,
+                       vacancy.title
+                from hirewise.recruiter_vacancy_assignments as assignment
+                join hirewise.applications as application
+                  on application.vacancy_id = assignment.vacancy_id
+                join hirewise.vacancies as vacancy
+                  on vacancy.id = assignment.vacancy_id
+                where assignment.recruiter_id = %s
+                  and assignment.vacancy_id = %s
+                  and application.id = %s
+                """,
+                (recruiter.id, vacancy_id, application_id),
+            ).fetchone()
+    except (psycopg.Error, KeyError) as error:
+        logger.error("Applicant detail lookup failed (%s)", type(error).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Could not load application details.",
+        ) from error
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found.",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    found_id, candidate_name, submitted_at, status, found_vacancy_id, vacancy_title = row
+    response.headers["Cache-Control"] = "no-store"
+    return VacancyApplicantDetail(
+        application_id=found_id,
+        candidate_name=candidate_name,
+        submitted_at=submitted_at,
+        status=status,
+        vacancy_id=found_vacancy_id,
+        vacancy_title=vacancy_title,
+    )
