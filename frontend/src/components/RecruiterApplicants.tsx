@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { Button } from './base/buttons/button'
 
 type Vacancy = { id: string; title: string }
@@ -13,6 +14,13 @@ type Applicant = {
 type ApplicantDetail = Applicant & {
   vacancy_id: string
   vacancy_title: string
+}
+
+type NextStage = 'screening' | 'shortlisted'
+
+const stageActions: Partial<Record<string, { status: NextStage; label: string }>> = {
+  submitted: { status: 'screening', label: 'Start screening' },
+  screening: { status: 'shortlisted', label: 'Shortlist applicant' },
 }
 
 type LoadState<T> =
@@ -74,7 +82,7 @@ function useRecruiterData<T>(path: string, accessToken: string) {
     setAttempt(value => value + 1)
   }
 
-  return { state, retry }
+  return { state, retry, setState }
 }
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
@@ -91,19 +99,88 @@ function ApplicantStageDetail({
   applicationId,
   accessToken,
   onBack,
+  onStageSaved,
 }: {
   vacancyId: string
   applicationId: string
   accessToken: string
   onBack: () => void
+  onStageSaved: (status: NextStage) => void
 }) {
   const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants/${encodeURIComponent(applicationId)}`
-  const { state, retry } = useRecruiterData<ApplicantDetail>(path, accessToken)
+  const { state, retry, setState } = useRecruiterData<ApplicantDetail>(path, accessToken)
   const heading = useRef<HTMLHeadingElement>(null)
+  const pendingSave = useRef<AbortController | null>(null)
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const nextAction = state.kind === 'ready' ? stageActions[state.data.status] : undefined
 
   useEffect(() => {
     heading.current?.focus()
+    return () => pendingSave.current?.abort()
   }, [])
+
+  async function saveStage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmedReason = reason.trim()
+
+    if (state.kind !== 'ready' || !nextAction || !trimmedReason || pendingSave.current) {
+      return
+    }
+
+    const controller = new AbortController()
+    pendingSave.current = controller
+    setSaving(true)
+    setSaveError('')
+    setNotice('')
+
+    try {
+      const response = await fetch(`${path}/stage`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          expected_status: state.data.status,
+          status: nextAction.status,
+          reason: trimmedReason,
+        }),
+        signal: controller.signal,
+      })
+
+      if (controller.signal.aborted) return
+
+      if (response.status === 409) {
+        setSaveError('The stage changed while you were viewing this application. The latest stage has been requested.')
+        retry()
+        return
+      }
+
+      if (!response.ok) {
+        setSaveError(requestErrors[response.status] ?? 'Could not save the stage. Please try again.')
+        return
+      }
+
+      const result: { status: NextStage } = await response.json()
+      if (controller.signal.aborted) return
+
+      setState({ kind: 'ready', data: { ...state.data, status: result.status } })
+      onStageSaved(result.status)
+      setReason('')
+      setNotice('Application stage updated.')
+    } catch {
+      if (!controller.signal.aborted) {
+        setSaveError('Could not confirm the save. Reopen the application to check its current stage.')
+      }
+    } finally {
+      pendingSave.current = null
+      if (!controller.signal.aborted) setSaving(false)
+    }
+  }
 
   return (
     <section
@@ -158,6 +235,30 @@ function ApplicantStageDetail({
           </div>
         </dl>
       )}
+
+      {saveError && <p role="alert">{saveError}</p>}
+      {notice && <p role="status">{notice}</p>}
+
+      {nextAction && (
+        <form onSubmit={saveStage} className="grid max-w-lg gap-2 border-t pt-4">
+          <label htmlFor="application-stage-reason">Reason for the stage change</label>
+          <textarea
+            id="application-stage-reason"
+            className="w-full rounded-md border p-2"
+            value={reason}
+            onChange={event => setReason(event.target.value)}
+            maxLength={500}
+            rows={3}
+            required
+            disabled={saving}
+          />
+          <div>
+            <Button type="submit" isDisabled={saving || !reason.trim()}>
+              {saving ? 'Saving…' : nextAction.label}
+            </Button>
+          </div>
+        </form>
+      )}
     </section>
   )
 }
@@ -167,7 +268,7 @@ function ApplicantList({
   accessToken,
 }: { vacancyId: string; accessToken: string }) {
   const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants`
-  const { state, retry } = useRecruiterData<Applicant[]>(path, accessToken)
+  const { state, retry, setState } = useRecruiterData<Applicant[]>(path, accessToken)
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
   const returnFocusTo = useRef<string | null>(null)
 
@@ -177,6 +278,20 @@ function ApplicantList({
         vacancyId={vacancyId}
         applicationId={selectedApplicationId}
         accessToken={accessToken}
+        onStageSaved={status => {
+          setState(current => {
+            if (current.kind !== 'ready') return current
+
+            return {
+              kind: 'ready',
+              data: current.data.map(applicant =>
+                applicant.application_id === selectedApplicationId
+                  ? { ...applicant, status }
+                  : applicant,
+              ),
+            }
+          })
+        }}
         onBack={() => {
           returnFocusTo.current = selectedApplicationId
           setSelectedApplicationId(null)
