@@ -15,6 +15,7 @@ CANDIDATE_ID = UUID(int=4)
 VACANCIES_URL = "/api/staff/recruiter/vacancies"
 APPLICANTS_URL = f"{VACANCIES_URL}/{VACANCY_ID}/applicants"
 APPLICANT_DETAIL_URL = f"{APPLICANTS_URL}/{APPLICATION_ID}"
+APPLICANT_CV_URL = f"{APPLICANT_DETAIL_URL}/cv"
 
 APPLICANT_STAGE_URL = f"{APPLICANT_DETAIL_URL}/stage"
 STAGE_CHANGE = {
@@ -39,17 +40,17 @@ class RecruiterApplicantsTests(unittest.TestCase):
         self.execute.return_value.fetchone.return_value = (1,) if is_recruiter else None
 
     def test_signed_out_never_reaches_database(self):
-        for url in (VACANCIES_URL, APPLICANTS_URL, APPLICANT_DETAIL_URL):
+        for url in (VACANCIES_URL, APPLICANTS_URL, APPLICANT_DETAIL_URL, APPLICANT_CV_URL):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 401)
         self.db.assert_not_called()
 
     def test_candidate_cannot_read_recruiter_data(self):
         self.sign_in(CANDIDATE_ID, is_recruiter=False)
-        for url in (VACANCIES_URL, APPLICANTS_URL, APPLICANT_DETAIL_URL):
+        for url in (VACANCIES_URL, APPLICANTS_URL, APPLICANT_DETAIL_URL, APPLICANT_CV_URL):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 403)
-        self.assertEqual(self.execute.call_count, 3)
+        self.assertEqual(self.execute.call_count, 4)
 
     def test_vacancy_picker_uses_verified_recruiter_id(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
@@ -184,3 +185,34 @@ class RecruiterApplicantsTests(unittest.TestCase):
         self.sign_in(CANDIDATE_ID, is_recruiter=False)
         response = self.client.patch(APPLICANT_STAGE_URL, json=STAGE_CHANGE)
         self.assertEqual(response.status_code, 403)
+
+    def test_assigned_recruiter_can_read_submitted_pdf(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchone.side_effect = [
+            (1,),
+            ("fictional/submitted-cv.pdf",),
+        ]
+        pdf = b"%PDF-1.7\nfictional test bytes"
+
+        with patch("staff.read_candidate_cv_pdf", return_value=pdf) as read_pdf:
+            response = self.client.get(APPLICANT_CV_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertEqual(response.content, pdf)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(
+            self.execute.call_args.args[1],
+            (RECRUITER_ID, VACANCY_ID, APPLICATION_ID),
+        )
+        read_pdf.assert_called_once_with("fictional/submitted-cv.pdf")
+
+    def test_unavailable_application_cv_never_reaches_storage(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchone.side_effect = [(1,), None]
+
+        with patch("staff.read_candidate_cv_pdf") as read_pdf:
+            response = self.client.get(APPLICANT_CV_URL)
+
+        self.assertEqual(response.status_code, 404)
+        read_pdf.assert_not_called()

@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from pypdf import PdfReader
 from account import Account, get_my_account
 
+from urllib.parse import quote
+
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -95,6 +97,25 @@ def storage_request(method: str, key: str, data: bytes | None = None):
 
     result.raise_for_status()
 
+def read_candidate_cv_pdf(object_path: str) -> bytes:
+    base_url = os.environ["SUPABASE_URL"].rstrip("/")
+    storage_key = os.environ["SUPABASE_STORAGE_KEY"]
+    encoded_path = quote(object_path, safe="/")
+
+    response = httpx.get(
+        f"{base_url}/storage/v1/object/authenticated/{BUCKET}/{encoded_path}",
+        headers={
+            "apikey": storage_key,
+            "Authorization": f"Bearer {storage_key}",
+        },
+        timeout=10.0,
+    )
+    response.raise_for_status()
+
+    if not response.content.startswith(b"%PDF-"):
+        raise ValueError("Stored CV is not a PDF.")
+
+    return response.content
 
 def save_upload(
     vacancy_id: UUID, filename: str, data: bytes, candidate_id: UUID
