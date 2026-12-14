@@ -150,6 +150,64 @@ class RecruiterApplicantsTests(unittest.TestCase):
                 (APPLICATION_ID, RECRUITER_ID, "submitted", "screening", "Ready for screening."),
             )
 
+    def test_recruiter_can_reject_active_application_and_record_reason(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        previous_status = "screening"
+        self.execute.return_value.fetchone.side_effect = [(1,), (previous_status,)]
+
+        response = self.client.patch(
+            APPLICANT_STAGE_URL,
+            json={
+                "expected_status": previous_status,
+                "status": "rejected",
+                "reason": "  Review found no evidence of the required certification.  ",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "rejected"})
+        self.assertEqual(
+            self.execute.call_args_list[-2].args[1],
+            ("rejected", APPLICATION_ID),
+        )
+        self.assertEqual(
+            self.execute.call_args_list[-1].args[1],
+            (
+                APPLICATION_ID,
+                RECRUITER_ID,
+                previous_status,
+                "rejected",
+                "Review found no evidence of the required certification.",
+            ),
+        )
+
+    def test_rejection_requires_a_reason(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        response = self.client.patch(
+            APPLICANT_STAGE_URL,
+            json={
+                "expected_status": "screening",
+                "status": "rejected",
+                "reason": "   ",
+            },
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.execute.call_count, 1)
+
+    def test_rejection_from_stale_view_returns_conflict(self):
+        self.sign_in(RECRUITER_ID, is_recruiter=True)
+        self.execute.return_value.fetchone.side_effect = [(1,), ("rejected",)]
+        response = self.client.patch(
+            APPLICANT_STAGE_URL,
+            json={
+                "expected_status": "screening",
+                "status": "rejected",
+                "reason": "Review complete.",
+            },
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.execute.call_count, 2)
+
     def test_stage_change_returns_409_when_stage_is_stale(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
         self.execute.return_value.fetchone.side_effect = [(1,), ("screening",)]
