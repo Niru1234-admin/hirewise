@@ -3,12 +3,13 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+import httpx
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from account import Account, get_my_account
-from cv_uploads import db_connection
+from cv_uploads import db_connection, read_candidate_cv_pdf
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -291,3 +292,57 @@ def update_vacancy_applicant_stage(
 
     response.headers["Cache-Control"] = "no-store"
     return ApplicantStageResult(status=change.status)
+
+@router.get(
+    "/api/staff/recruiter/vacancies/{vacancy_id}/applicants/{application_id}/cv",
+    response_class=Response,
+)
+def get_vacancy_applicant_cv(
+    vacancy_id: UUID,
+    application_id: UUID,
+    recruiter: Account = Depends(require_recruiter),
+) -> Response:
+    try:
+        with db_connection() as connection:
+            row = connection.execute(
+                """
+                select upload.storage_key
+                from hirewise.recruiter_vacancy_assignments as assignment
+                join hirewise.applications as application
+                  on application.vacancy_id = assignment.vacancy_id
+                join hirewise.cv_uploads as upload
+                  on upload.id = application.upload_id
+                where assignment.recruiter_id = %s
+                  and assignment.vacancy_id = %s
+                  and application.id = %s
+                """,
+                (recruiter.id, vacancy_id, application_id),
+            ).fetchone()
+    except (psycopg.Error, KeyError) as error:
+        logger.warning("Applicant CV lookup failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Could not load the submitted CV.") from error
+
+    if row is None or not row[0]:
+        raise HTTPException(404, "CV not found.")
+
+    try:
+        pdf = read_candidate_cv_pdf(row[0])
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code == 404:
+            raise HTTPException(404, "CV not found.") from error
+
+        logger.warning("Applicant CV storage returned %s", error.response.status_code)
+        raise HTTPException(503, "Could not load the submitted CV.") from error
+    except (httpx.RequestError, KeyError, ValueError) as error:
+        logger.warning("Applicant CV read failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Could not load the submitted CV.") from error
+
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": 'inline; filename="submitted-cv.pdf"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
