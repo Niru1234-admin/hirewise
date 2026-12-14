@@ -23,6 +23,7 @@ const applicationStatusLabels = new Map<string, string>([
   ['submitted', 'Submitted'],
   ['screening', 'Screening'],
   ['shortlisted', 'Shortlisted'],
+  ['rejected', 'Rejected'],
 ])
 
 export default function MyApplications({

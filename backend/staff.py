@@ -203,18 +203,19 @@ def get_vacancy_applicant_detail(
     )
 
 class ApplicantStageChange(BaseModel):
-    expected_status: Literal["submitted", "screening"]
-    status: Literal["screening", "shortlisted"]
+    expected_status: Literal["submitted", "screening", "shortlisted"]
+    status: Literal["screening", "shortlisted", "rejected"]
     reason: str = Field(min_length=1, max_length=500)
 
 
 class ApplicantStageResult(BaseModel):
-    status: Literal["screening", "shortlisted"]
+    status: Literal["screening", "shortlisted", "rejected"]
 
 
-NEXT_APPLICATION_STAGE = {
-    "submitted": "screening",
-    "screening": "shortlisted",
+ALLOWED_APPLICATION_STAGE_CHANGES = {
+    "submitted": {"screening", "rejected"},
+    "screening": {"shortlisted", "rejected"},
+    "shortlisted": {"rejected"},
 }
 
 
@@ -233,8 +234,8 @@ def update_vacancy_applicant_stage(
     if not reason:
         raise HTTPException(422, "Enter a reason for the stage change.")
 
-    if NEXT_APPLICATION_STAGE[change.expected_status] != change.status:
-        raise HTTPException(422, "Choose the next recruitment stage.")
+    if change.status not in ALLOWED_APPLICATION_STAGE_CHANGES[change.expected_status]:
+        raise HTTPException(422, "Choose a valid stage change.")
 
     try:
         with db_connection() as connection, connection.transaction():
