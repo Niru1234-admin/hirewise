@@ -20,6 +20,8 @@ from account import router as account_router
 
 from staff import router as staff_router
 
+from cv_profiles import router as cv_profile_router
+
 load_dotenv(Path(__file__).with_name(".env"))
 
 app = FastAPI(title="Hirewise API")
@@ -27,6 +29,7 @@ app.include_router(cv_upload_router)
 app.include_router(applications_router)
 app.include_router(account_router)
 app.include_router(staff_router)
+app.include_router(cv_profile_router)
 logger = logging.getLogger(__name__)
 
 
