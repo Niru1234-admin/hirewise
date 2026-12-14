@@ -17,7 +17,9 @@ type ApplicantDetail = Applicant & {
   vacancy_title: string
 }
 
-type NextStage = 'screening' | 'shortlisted'
+type NextStage = 'screening' | 'shortlisted' | 'rejected'
+
+const rejectableStatuses = new Set(['submitted', 'screening', 'shortlisted'])
 
 const stageActions: Partial<Record<string, { status: NextStage; label: string }>> = {
   submitted: { status: 'screening', label: 'Start screening' },
@@ -118,17 +120,22 @@ function ApplicantStageDetail({
   const [notice, setNotice] = useState('')
 
   const nextAction = state.kind === 'ready' ? stageActions[state.data.status] : undefined
+  const canReject = state.kind === 'ready' && rejectableStatuses.has(state.data.status)
 
   useEffect(() => {
     heading.current?.focus()
     return () => pendingSave.current?.abort()
   }, [])
 
-  async function saveStage(event: FormEvent<HTMLFormElement>) {
+  function submitStage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (nextAction) void saveStage(nextAction.status)
+  }
+
+  async function saveStage(targetStatus: NextStage) {
     const trimmedReason = reason.trim()
 
-    if (state.kind !== 'ready' || !nextAction || !trimmedReason || pendingSave.current) {
+    if (state.kind !== 'ready' || !trimmedReason || pendingSave.current) {
       return
     }
 
@@ -147,7 +154,7 @@ function ApplicantStageDetail({
         },
         body: JSON.stringify({
           expected_status: state.data.status,
-          status: nextAction.status,
+          status: targetStatus,
           reason: trimmedReason,
         }),
         signal: controller.signal,
@@ -172,7 +179,9 @@ function ApplicantStageDetail({
       setState({ kind: 'ready', data: { ...state.data, status: result.status } })
       onStageSaved(result.status)
       setReason('')
-      setNotice('Application stage updated.')
+      setNotice(
+        result.status === 'rejected' ? 'Rejection recorded.' : 'Application stage updated.',
+      )
     } catch {
       if (!controller.signal.aborted) {
         setSaveError('Could not confirm the save. Reopen the application to check its current stage.')
@@ -245,8 +254,8 @@ function ApplicantStageDetail({
       {saveError && <p role="alert">{saveError}</p>}
       {notice && <p role="status">{notice}</p>}
 
-      {nextAction && (
-        <form onSubmit={saveStage} className="grid max-w-lg gap-2 border-t pt-4">
+      {(nextAction || canReject) && (
+        <form onSubmit={submitStage} className="grid max-w-lg gap-2 border-t pt-4">
           <label htmlFor="application-stage-reason">Reason for the stage change</label>
           <textarea
             id="application-stage-reason"
@@ -258,15 +267,31 @@ function ApplicantStageDetail({
             required
             disabled={saving}
           />
-          <div>
-            <button
-              type="submit"
-              disabled={saving || !reason.trim()}
-              className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2 disabled:opacity-50"
-            >
-              {saving ? 'Saving…' : nextAction.label}
-            </button>
+
+          <div className="flex flex-wrap gap-2">
+            {nextAction && (
+              <button
+                type="submit"
+                disabled={saving || !reason.trim()}
+                className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2 disabled:opacity-50"
+              >
+                {nextAction.label}
+              </button>
+            )}
+
+            {canReject && (
+              <button
+                type="button"
+                onClick={() => void saveStage('rejected')}
+                disabled={saving || !reason.trim()}
+                className="rounded-md border border-red-700 bg-white px-3 py-2 text-sm font-medium text-red-800 focus-visible:outline-2 disabled:opacity-50"
+              >
+                Reject application
+              </button>
+            )}
           </div>
+
+          {saving && <p role="status">Saving stage change…</p>}
         </form>
       )}
     </section>
