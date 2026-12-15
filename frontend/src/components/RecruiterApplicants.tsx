@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button } from './base/buttons/button'
 import SubmittedCv from './SubmittedCv'
+import CvProfile from './CvProfile'
 
 type Vacancy = { id: string; title: string }
 
@@ -245,8 +246,15 @@ function ApplicantStageDetail({
       )}
       {state.kind === 'ready' && (
         <SubmittedCv
-          key={applicationId}
+          key={`submitted-cv-${applicationId}`}
           path={`${path}/cv`}
+          accessToken={accessToken}
+        />
+      )}
+      {state.kind === 'ready' && (
+        <CvProfile
+          key={applicationId}
+          path={`${path}/cv-profile`}
           accessToken={accessToken}
         />
       )}
