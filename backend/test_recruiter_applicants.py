@@ -65,30 +65,40 @@ class RecruiterApplicantsTests(unittest.TestCase):
 
     def test_applicants_are_queried_for_recruiter_and_vacancy(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
-        submitted_at = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
+        submitted_at = datetime(2026, 12, 15, 9, 21, tzinfo=timezone.utc)
+        unflagged_id = UUID("00000000-0000-4000-8000-000000000029")
+        self.execute.return_value.fetchone.return_value = (1,)
         self.execute.return_value.fetchall.return_value = [
-            (APPLICATION_ID, "Demo Candidate", submitted_at, "submitted")
+            (APPLICATION_ID, "Mira Silva", submitted_at, "submitted", True),
+            (unflagged_id, "Alex Perera", submitted_at, "screening", False),
         ]
 
         response = self.client.get(APPLICANTS_URL)
 
         self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
         self.assertEqual(self.execute.call_args.args[1], (RECRUITER_ID, VACANCY_ID))
-        self.assertEqual(response.json()[0]["application_id"], str(APPLICATION_ID))
-        self.assertEqual(response.json()[0]["status"], "submitted")
-        self.assertEqual(set(response.json()[0]), {
-            "application_id", "candidate_name", "submitted_at", "status"
-        })
-
+        flagged, unflagged = response.json()
+        self.assertEqual(flagged["application_id"], str(APPLICATION_ID))
+        self.assertEqual(flagged["candidate_name"], "Mira Silva")
+        self.assertEqual(datetime.fromisoformat(flagged["submitted_at"]), submitted_at)
+        self.assertEqual(flagged["status"], "submitted")
+        self.assertIs(flagged["cv_needs_review"], True)
+        self.assertEqual(unflagged["application_id"], str(unflagged_id))
+        self.assertEqual(unflagged["candidate_name"], "Alex Perera")
+        self.assertEqual(unflagged["status"], "screening")
+        self.assertIs(unflagged["cv_needs_review"], False)
     def test_assigned_empty_vacancy_returns_empty_list(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
-        self.execute.return_value.fetchall.return_value = [(None, None, None, None)]
+        self.execute.return_value.fetchone.return_value = (1,)
+        self.execute.return_value.fetchall.return_value = [
+            (None, None, None, None, False),
+        ]
 
         response = self.client.get(APPLICANTS_URL)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
-
     def test_vacancy_without_assignment_returns_404(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
         self.execute.return_value.fetchall.return_value = []

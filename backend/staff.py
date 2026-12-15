@@ -88,15 +88,19 @@ def list_assigned_vacancies(
     return [AssignedVacancy(id=vacancy_id, title=title) for vacancy_id, title in rows]
 
 
+class VacancyApplicantListItem(VacancyApplicant):
+    cv_needs_review: bool
+
+
 @router.get(
     "/api/staff/recruiter/vacancies/{vacancy_id}/applicants",
-    response_model=list[VacancyApplicant],
+    response_model=list[VacancyApplicantListItem],
 )
 def list_vacancy_applicants(
     vacancy_id: UUID,
     response: Response,
     recruiter: Account = Depends(require_recruiter),
-) -> list[VacancyApplicant]:
+) -> list[VacancyApplicantListItem]:
     try:
         with db_connection() as connection:
             rows = connection.execute(
@@ -104,10 +108,14 @@ def list_vacancy_applicants(
                 select application.id,
                        application.first_name || ' ' || application.last_name,
                        application.submitted_at,
-                       application.status
+                       application.status,
+                       coalesce(cv_profile.status = 'needs_review', false)
                 from hirewise.recruiter_vacancy_assignments as assignment
                 left join hirewise.applications as application
                   on application.vacancy_id = assignment.vacancy_id
+                left join hirewise.application_cv_profiles as cv_profile
+                  on cv_profile.application_id = application.id
+                 and cv_profile.upload_id = application.upload_id
                 where assignment.recruiter_id = %s
                   and assignment.vacancy_id = %s
                 order by application.submitted_at desc, application.id
@@ -115,31 +123,26 @@ def list_vacancy_applicants(
                 (recruiter.id, vacancy_id),
             ).fetchall()
     except (psycopg.Error, KeyError) as error:
-        logger.error("Vacancy applicant lookup failed (%s)", type(error).__name__)
-        raise HTTPException(
-            status_code=503,
-            detail="Could not load applicants.",
-        ) from error
+        logger.warning("Could not load vacancy applicants (%s)", type(error).__name__)
+        raise HTTPException(503, "Could not load applicants.") from error
 
     if not rows:
         raise HTTPException(
-            status_code=404,
-            detail="Vacancy not found.",
-            headers={"Cache-Control": "no-store"},
+            404, "Vacancy not found.", headers={"Cache-Control": "no-store"}
         )
 
     response.headers["Cache-Control"] = "no-store"
     return [
-        VacancyApplicant(
+        VacancyApplicantListItem(
             application_id=application_id,
             candidate_name=candidate_name,
             submitted_at=submitted_at,
             status=status,
+            cv_needs_review=cv_needs_review,
         )
-        for application_id, candidate_name, submitted_at, status in rows
+        for application_id, candidate_name, submitted_at, status, cv_needs_review in rows
         if application_id is not None
     ]
-
 
 class VacancyApplicantDetail(VacancyApplicant):
     vacancy_id: UUID

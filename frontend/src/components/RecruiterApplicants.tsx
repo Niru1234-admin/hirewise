@@ -13,6 +13,8 @@ type Applicant = {
   status: string
 }
 
+type ListedApplicant = Applicant & { cv_needs_review: boolean }
+
 type ApplicantDetail = Applicant & {
   vacancy_id: string
   vacancy_title: string
@@ -311,8 +313,9 @@ function ApplicantList({
   accessToken,
 }: { vacancyId: string; accessToken: string }) {
   const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants`
-  const { state, retry, setState } = useRecruiterData<Applicant[]>(path, accessToken)
+  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(path, accessToken)
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
+  const [manualReviewOnly, setManualReviewOnly] = useState(false)
   const returnFocusTo = useRef<string | null>(null)
 
   if (selectedApplicationId) {
@@ -338,6 +341,7 @@ function ApplicantList({
         onBack={() => {
           returnFocusTo.current = selectedApplicationId
           setSelectedApplicationId(null)
+          retry()
         }}
       />
     )
@@ -349,47 +353,75 @@ function ApplicantList({
     return <p role="status">No applications for this vacancy yet.</p>
   }
 
+  const reviewApplicants = state.data.filter(applicant => applicant.cv_needs_review)
+  const visibleApplicants = manualReviewOnly ? reviewApplicants : state.data
+
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <caption className="sr-only">Applications for the selected vacancy</caption>
-        <thead className="border-b">
-          <tr>
-            <th scope="col" className="px-2 py-2">Applicant</th>
-            <th scope="col" className="px-2 py-2">Submitted (Sri Lanka time)</th>
-            <th scope="col" className="px-2 py-2">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {state.data.map(applicant => (
-            <tr className="border-b align-top" key={applicant.application_id}>
-              <td className="px-2 py-2 [overflow-wrap:anywhere]">
-                <button
-                  type="button"
-                  className="cursor-pointer text-left underline underline-offset-2 focus-visible:outline-2"
-                  ref={button => {
-                    if (button && returnFocusTo.current === applicant.application_id) {
-                      returnFocusTo.current = null
-                      button.focus()
-                    }
-                  }}
-                  onClick={() => setSelectedApplicationId(applicant.application_id)}
-                >
-                  {applicant.candidate_name}
-                </button>
-              </td>
-              <td className="px-2 py-2">
-                <time dateTime={applicant.submitted_at}>
-                  {submissionDate.format(new Date(applicant.submitted_at))}
-                </time>
-              </td>
-              <td className="px-2 py-2 capitalize">
-                {applicant.status.replace(/_/g, ' ')}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="min-w-0 space-y-3">
+      <label className="inline-flex items-center gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          className="h-4 w-4 focus-visible:outline-2 focus-visible:outline-offset-2"
+          checked={manualReviewOnly}
+          onChange={event => setManualReviewOnly(event.target.checked)}
+        />
+        Manual review only ({reviewApplicants.length})
+      </label>
+
+      {visibleApplicants.length === 0 ? (
+        <p role="status">No applications need manual CV review for this vacancy.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">
+              {manualReviewOnly
+                ? 'Applications requiring manual CV review'
+                : 'Applications for the selected vacancy'}
+            </caption>
+            <thead className="border-b">
+              <tr>
+                <th scope="col" className="px-2 py-2">Applicant</th>
+                <th scope="col" className="px-2 py-2">Submitted (Sri Lanka time)</th>
+                <th scope="col" className="px-2 py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleApplicants.map(applicant => (
+                <tr className="border-b align-top" key={applicant.application_id}>
+                  <td className="px-2 py-2 [overflow-wrap:anywhere]">
+                    <button
+                      type="button"
+                      className="cursor-pointer text-left underline underline-offset-2 focus-visible:outline-2"
+                      ref={button => {
+                        if (button && returnFocusTo.current === applicant.application_id) {
+                          returnFocusTo.current = null
+                          button.focus()
+                        }
+                      }}
+                      onClick={() => setSelectedApplicationId(applicant.application_id)}
+                    >
+                      {applicant.candidate_name}
+                    </button>
+                    {applicant.cv_needs_review && (
+                      <span className="mt-1 block text-xs font-medium text-amber-900">
+                        Manual review needed
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-2 py-2">
+                    <time dateTime={applicant.submitted_at}>
+                      {submissionDate.format(new Date(applicant.submitted_at))}
+                    </time>
+                  </td>
+                  <td className="px-2 py-2 capitalize">
+                    {applicant.status.replace(/_/g, ' ')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }
