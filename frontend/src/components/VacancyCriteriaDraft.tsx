@@ -140,7 +140,9 @@ export default function VacancyCriteriaDraft({
                       {skills.map(skill => (
                         <li key={skill.name} className="[overflow-wrap:anywhere]">
                           <p className="font-medium">{skill.name}</p>
-                          <p>{skill.source_excerpt}</p>
+                          {skill.source_excerpt.trim().toLowerCase() !== skill.name.trim().toLowerCase() && (
+  <p>{skill.source_excerpt}</p>
+)}
                         </li>
                       ))}
                     </ul>
