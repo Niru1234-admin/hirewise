@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import VacancyCriteriaEditor, {
+  type CriteriaDraft,
+  type RevisionedCriteriaDraft,
+} from './VacancyCriteriaEditor'
 
 type Method = 'GET' | 'POST'
-type Priority = 'must_have' | 'nice_to_have'
-type DraftSkill = { name: string; priority: Priority; source_excerpt: string }
 type DraftResponse =
-  | { status: 'drafted'; draft: { id: string; criteria: DraftSkill[] } }
+  | { status: 'drafted'; draft: CriteriaDraft }
   | { status: 'not_started' | 'description_required' | 'no_skills_found'; draft: null }
 type RequestResult =
   | { kind: 'error'; method: Method; message: string }
@@ -26,6 +28,11 @@ const requestErrors: Partial<Record<number, string>> = {
 
 const buttonClass =
   'rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2'
+
+function hasRevision(draft: CriteriaDraft | null): draft is RevisionedCriteriaDraft {
+  const revision = draft?.revision
+  return typeof revision === 'number' && Number.isInteger(revision) && revision > 0
+}
 
 async function fetchDraft(
   path: string,
@@ -68,6 +75,10 @@ export default function VacancyCriteriaDraft({
 }) {
   const titleId = useId()
   const [view, setView] = useState<View>({ kind: 'loading', method: 'GET' })
+  const [editing, setEditing] = useState(false)
+  const [showSaved, setShowSaved] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
   const path = '/api/staff/recruiter/vacancies/' + encodeURIComponent(vacancyId) + '/criteria-draft'
 
@@ -93,8 +104,34 @@ export default function VacancyCriteriaDraft({
     request(method)
   }
 
+  function finishEditing(saved?: CriteriaDraft) {
+    if (saved) {
+      activeRequest.current?.abort()
+      setView({ kind: 'ready', result: { status: 'drafted', draft: saved } })
+    }
+    restoreFocus.current = true
+    setShowSaved(Boolean(saved))
+    setEditing(false)
+  }
+
+  function reloadAfterConflict() {
+    setEditing(false)
+    setShowSaved(false)
+    setView({ kind: 'loading', method: 'GET' })
+    request('GET')
+  }
+
+  useEffect(() => {
+    if (!editing && restoreFocus.current) {
+      restoreFocus.current = false
+      editButton.current?.focus()
+    }
+  }, [editing])
+
   const result = view.kind === 'ready' ? view.result : null
   const draft = result?.status === 'drafted' ? result.draft : null
+  const editableDraft = hasRevision(draft) ? draft : null
+  const showEditor = editableDraft !== null && editing
 
   return (
     <section aria-labelledby={titleId} className="min-w-0 space-y-3 rounded-md border p-4">
@@ -124,9 +161,21 @@ export default function VacancyCriteriaDraft({
           Generate draft
         </button>
       )}
-      {draft && (
+      {showEditor && (
+        <VacancyCriteriaEditor
+          draft={editableDraft}
+          path={path}
+          accessToken={accessToken}
+          onSave={finishEditing}
+          onCancel={() => finishEditing()}
+          onReload={reloadAfterConflict}
+        />
+      )}
+      {draft && !showEditor && (
         <>
-          <p role="status" className="text-sm">AI-drafted skills for review.</p>
+          <p role="status" className="text-sm">
+            {showSaved ? 'Draft changes saved.' : draft.edited ? 'Recruiter-edited draft.' : 'AI-drafted skills for review.'}
+          </p>
           <div className="grid gap-4 sm:grid-cols-2">
             {groups.map(({ priority, heading }) => {
               const skills = draft.criteria.filter(skill => skill.priority === priority)
@@ -140,9 +189,10 @@ export default function VacancyCriteriaDraft({
                       {skills.map(skill => (
                         <li key={skill.name} className="[overflow-wrap:anywhere]">
                           <p className="font-medium">{skill.name}</p>
-                          {skill.source_excerpt.trim().toLowerCase() !== skill.name.trim().toLowerCase() && (
-  <p>{skill.source_excerpt}</p>
-)}
+                          {skill.source_excerpt.trim() &&
+                            skill.source_excerpt.trim().toLowerCase() !== skill.name.trim().toLowerCase() && (
+                              <p>{skill.source_excerpt}</p>
+                            )}
                         </li>
                       ))}
                     </ul>
@@ -151,6 +201,19 @@ export default function VacancyCriteriaDraft({
               )
             })}
           </div>
+          {editableDraft && (
+            <button
+              type="button"
+              className={buttonClass}
+              ref={editButton}
+              onClick={() => {
+                setShowSaved(false)
+                setEditing(true)
+              }}
+            >
+              Edit draft
+            </button>
+          )}
         </>
       )}
     </section>
