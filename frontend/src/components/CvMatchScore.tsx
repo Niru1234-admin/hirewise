@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+type Method = 'GET' | 'POST'
+
+type MatchResult =
+  | {
+      status: 'ready'
+      cv_revision: string
+      criteria_version: number
+      score: number
+      matched_weight: number
+      total_weight: number
+    }
+  | { status: 'not_scored'; cv_revision: string }
+  | { status: 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
+
+type ViewState =
+  | { kind: 'pending'; method: Method }
+  | { kind: 'error'; method: Method }
+  | { kind: 'stale' }
+  | { kind: 'loaded'; result: MatchResult }
+
+const messages = {
+  profile_unavailable: 'A parsed CV profile is required before scoring.',
+  no_approved_criteria: 'Approve the vacancy criteria before calculating a score.',
+  unsupported_criteria: 'The approved criteria contain a skill that needs a supported mapping.',
+}
+
+const buttonClass = 'rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2'
+
+export default function CvMatchScore({
+  path,
+  accessToken,
+  revision,
+  onReload,
+}: {
+  path: string
+  accessToken: string
+  revision: string
+  onReload: () => void
+}) {
+  const [state, setState] = useState<ViewState>({ kind: 'pending', method: 'GET' })
+  const activeRequest = useRef<AbortController | null>(null)
+
+  const request = useCallback((method: Method) => {
+    activeRequest.current?.abort()
+    const controller = new AbortController()
+    activeRequest.current = controller
+
+    return fetch(path, {
+      method,
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) throw new Error('Match score request failed.')
+
+      const result: MatchResult = await response.json()
+      if (controller.signal.aborted) return
+
+      if ('cv_revision' in result && result.cv_revision !== revision) {
+        setState({ kind: 'stale' })
+      } else {
+        setState({ kind: 'loaded', result })
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setState({ kind: 'error', method })
+      }
+    })
+  }, [path, accessToken, revision])
+
+  useEffect(() => {
+    void request('GET')
+    return () => activeRequest.current?.abort()
+  }, [request])
+
+  function startRequest(method: Method) {
+    setState({ kind: 'pending', method })
+    void request(method)
+  }
+
+  return (
+    <section className="space-y-2 rounded-md border p-4" aria-labelledby="cv-match-title">
+      <h4 id="cv-match-title" className="font-semibold">CV match score</h4>
+
+      {state.kind === 'pending' && (
+        <p role="status">
+          {state.method === 'POST' ? 'Calculating match score…' : 'Loading match score…'}
+        </p>
+      )}
+
+      {state.kind === 'error' && (
+        <>
+          <p role="alert">Could not load the match score.</p>
+          <button type="button" onClick={() => startRequest(state.method)}>
+            {state.method === 'POST' ? 'Calculate match score' : 'Try again'}
+          </button>
+        </>
+      )}
+
+      {state.kind === 'stale' && (
+        <>
+          <p role="status">The CV profile has changed. Reload it to view its match score.</p>
+          <button type="button" className={buttonClass} onClick={onReload}>
+            Reload CV profile
+          </button>
+        </>
+      )}
+
+      {state.kind === 'loaded' && (
+        state.result.status === 'ready' ? (
+          <>
+            <p role="status">
+              <strong>{state.result.score}%</strong> documented skill coverage
+            </p>
+            <p className="text-sm">
+              {state.result.matched_weight} of {state.result.total_weight} weighted points supported.
+              {' '}Review the CV for skills with missing evidence.
+            </p>
+            <p className="text-sm">Approved criteria version {state.result.criteria_version}</p>
+          </>
+        ) : state.result.status === 'not_scored' ? (
+          <button
+            type="button"
+            className={buttonClass}
+            onClick={() => startRequest('POST')}
+          >
+            Calculate match score
+          </button>
+        ) : (
+          <p role="status">{messages[state.result.status]}</p>
+        )
+      )}
+    </section>
+  )
+}

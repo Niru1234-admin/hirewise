@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import CvMatchScore from './CvMatchScore'
 import CvProfileEditor from './CvProfileEditor'
 
 type CvItem = { text: string; page: number }
@@ -218,6 +219,15 @@ export default function CvProfile({
             </button>
           )}
         </div>
+      )}
+      {data?.status === 'parsed' && data.revision && !editing && (
+        <CvMatchScore
+          key={data.revision}
+          path={`${path}/match-score`}
+          accessToken={accessToken}
+          revision={data.revision}
+          onReload={() => startRequest('GET')}
+        />
       )}
     </section>
   )
