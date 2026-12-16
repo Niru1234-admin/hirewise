@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import CvProfileEditor from './CvProfileEditor'
 
 type CvItem = { text: string; page: number }
 
-type ExtractedCv = {
+export type ExtractedCv = {
   skills: CvItem[]
   qualifications: CvItem[]
   experience: CvItem[]
@@ -17,18 +18,21 @@ const reviewMessages = {
   no_details: 'The extractor found no supported profile details.',
 }
 
-type ProfileResponse = {
+export type ProfileResponse = {
   status: 'not_started' | 'parsed' | 'needs_review'
   profile: ExtractedCv | null
   review_reason: keyof typeof reviewMessages | null
+  revision: string | null
+  recruiter_corrected: boolean
 }
 
 type RequestMethod = 'GET' | 'POST'
 
-type ProfileState =
-  | { kind: 'loading' | 'extracting' }
+type ProfileResult =
   | { kind: 'ready'; data: ProfileResponse }
   | { kind: 'error'; message: string; method: RequestMethod }
+
+type ProfileState = ProfileResult | { kind: 'loading' | 'extracting' }
 
 const categories = [
   { key: 'skills', label: 'Skills' },
@@ -54,9 +58,13 @@ export default function CvProfile({
   accessToken: string
 }) {
   const [state, setState] = useState<ProfileState>({ kind: 'loading' })
+  const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState('')
   const activeRequest = useRef<AbortController | null>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const restoreEditFocus = useRef(false)
 
-  const request = useCallback((method: RequestMethod) => {
+  const request = useCallback((method: RequestMethod, receive: (result: ProfileResult) => void = setState) => {
     activeRequest.current?.abort()
     const controller = new AbortController()
     activeRequest.current = controller
@@ -75,7 +83,7 @@ export default function CvProfile({
       if (controller.signal.aborted) return
 
       if (!response.ok) {
-        setState({
+        receive({
           kind: 'error',
           message: requestErrors[response.status] ?? unavailable,
           method: response.status === 409 ? 'GET' : method,
@@ -84,10 +92,10 @@ export default function CvProfile({
       }
 
       const data: ProfileResponse = await response.json()
-      if (!controller.signal.aborted) setState({ kind: 'ready', data })
+      if (!controller.signal.aborted) receive({ kind: 'ready', data })
     }).catch(() => {
       if (!controller.signal.aborted) {
-        setState({ kind: 'error', message: unavailable, method })
+        receive({ kind: 'error', message: unavailable, method })
       }
     })
   }, [path, accessToken])
@@ -97,9 +105,34 @@ export default function CvProfile({
     return () => activeRequest.current?.abort()
   }, [request])
 
+  useEffect(() => {
+    if (!editing && restoreEditFocus.current && editButton.current) {
+      editButton.current.focus()
+      restoreEditFocus.current = false
+    }
+  }, [editing, state])
+
   function startRequest(method: RequestMethod) {
     setState({ kind: method === 'POST' ? 'extracting' : 'loading' })
     void request(method)
+  }
+
+  function applyCorrection(data: ProfileResponse) {
+    activeRequest.current?.abort()
+    setState({ kind: 'ready', data })
+    setEditing(false)
+    setNotice('CV details saved.')
+  }
+
+  function reloadProfile(onError: (message: string) => void) {
+    void request('GET', result => {
+      if (result.kind === 'error') {
+        onError(result.message)
+        return
+      }
+      setState(result)
+      setEditing(false)
+    })
   }
 
   const data = state.kind === 'ready' ? state.data : null
@@ -107,7 +140,11 @@ export default function CvProfile({
 
   return (
     <section className="space-y-3 rounded-md border p-4" aria-labelledby="cv-profile-title">
-      <h4 id="cv-profile-title" className="font-semibold">Extracted CV profile</h4>
+      <h4 id="cv-profile-title" className="font-semibold">
+        {data?.recruiter_corrected ? 'Recruiter-corrected CV profile' : 'Extracted CV profile'}
+      </h4>
+
+      {notice && <p role="status">{notice}</p>}
 
       {state.kind === 'loading' && <p role="status">Loading CV profile…</p>}
       {state.kind === 'extracting' && (
@@ -136,13 +173,25 @@ export default function CvProfile({
         </p>
       )}
 
-      {data?.status === 'parsed' && profile && (
+      {data?.status === 'parsed' && profile && editing && data.revision && (
+        <CvProfileEditor
+          path={path}
+          accessToken={accessToken}
+          profile={profile}
+          revision={data.revision}
+          onSave={applyCorrection}
+          onCancel={() => setEditing(false)}
+          onReload={reloadProfile}
+        />
+      )}
+
+      {data?.status === 'parsed' && profile && !editing && (
         <div className="space-y-3">
           {categories.map(({ key, label }) => (
             <div key={key}>
               <h5 className="font-medium">{label}</h5>
               {profile[key].length === 0 ? (
-                <p className="text-sm">No details extracted.</p>
+                <p className="text-sm">{data.recruiter_corrected ? 'No details recorded.' : 'No details extracted.'}</p>
               ) : (
                 <ul className="list-disc space-y-1 pl-5 text-sm">
                   {profile[key].map((item, index) => (
@@ -154,6 +203,20 @@ export default function CvProfile({
               )}
             </div>
           ))}
+          {data.revision && (
+            <button
+              type="button"
+              ref={editButton}
+              className={buttonClass}
+              onClick={() => {
+                restoreEditFocus.current = true
+                setNotice('')
+                setEditing(true)
+              }}
+            >
+              Edit CV details
+            </button>
+          )}
         </div>
       )}
     </section>

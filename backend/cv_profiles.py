@@ -70,6 +70,31 @@ class CvProfileResult(BaseModel):
     status: Literal["not_started", "parsed", "needs_review"]
     profile: ExtractedCv | None = None
     review_reason: ReviewReason | None = None
+    revision: UUID | None = None
+    recruiter_corrected: bool = False
+
+
+class CvCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: UUID
+    profile: ExtractedCv
+
+
+def profile_response(
+    status: Literal["parsed", "needs_review"] | None,
+    profile: dict | None,
+    reason: ReviewReason | None,
+    revision: UUID | None,
+    recruiter_corrected: bool,
+) -> CvProfileResult:
+    return CvProfileResult(
+        status=status or "not_started",
+        profile=profile,
+        review_reason=reason,
+        revision=revision if status == "parsed" else None,
+        recruiter_corrected=recruiter_corrected,
+    )
 
 
 def normalize_text(text: str) -> str:
@@ -175,7 +200,8 @@ def read_cv_source(connection, recruiter_id: UUID, vacancy_id: UUID, application
     return connection.execute(
         """
         select application.upload_id, upload.storage_key,
-               saved.status, saved.profile, saved.review_reason
+               saved.status, coalesce(saved.recruiter_profile, saved.profile),
+               saved.review_reason, saved.revision, saved.recruiter_profile is not null
         from hirewise.recruiter_vacancy_assignments as assignment
         join hirewise.staff_roles as staff
           on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
@@ -238,9 +264,11 @@ def save_cv_profile(
             status = excluded.status,
             profile = excluded.profile,
             review_reason = excluded.review_reason,
+            recruiter_profile = null,
+            revision = excluded.revision,
             saved_at = now()
         where saved.upload_id <> excluded.upload_id
-        returning status, profile, review_reason
+        returning status, profile, review_reason, revision, false
         """,
         (
             result.status, profile, result.review_reason,
@@ -258,12 +286,7 @@ def get_cv_profile(
 ) -> CvProfileResult:
     response.headers.update(PRIVATE_HEADERS)
     row = load_cv_source(recruiter.id, vacancy_id, application_id)
-
-
-    _, _, status, profile, reason = row
-    return CvProfileResult(
-        status=status or "not_started", profile=profile, review_reason=reason
-    )
+    return profile_response(*row[2:])
 
 
 @router.post("/cv-profile", response_model=CvProfileResult)
@@ -275,9 +298,9 @@ def create_cv_profile(
 ) -> CvProfileResult:
     response.headers.update(PRIVATE_HEADERS)
     row = load_cv_source(recruiter.id, vacancy_id, application_id)
-    upload_id, storage_key, status, profile, reason = row
+    upload_id, storage_key, status, *_ = row
     if status is not None:
-        return CvProfileResult(status=status, profile=profile, review_reason=reason)
+        return profile_response(*row[2:])
 
     try:
         try:
@@ -317,5 +340,106 @@ def create_cv_profile(
             503, "Could not save the CV profile.", headers=PRIVATE_HEADERS
         ) from error
 
-    status, profile, reason = saved
-    return CvProfileResult(status=status, profile=profile, review_reason=reason)
+    return profile_response(*saved)
+
+
+def save_cv_correction(
+    connection,
+    recruiter_id: UUID,
+    vacancy_id: UUID,
+    application_id: UUID,
+    upload_id: UUID,
+    change: CvCorrectionRequest,
+):
+    return connection.execute(
+        """
+        with assigned_application as (
+            select application.id, application.upload_id
+            from hirewise.recruiter_vacancy_assignments as assignment
+            join hirewise.staff_roles as staff
+              on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
+            join hirewise.applications as application
+              on application.vacancy_id = assignment.vacancy_id
+            where assignment.recruiter_id = %s
+              and assignment.vacancy_id = %s
+              and application.id = %s
+              and application.upload_id = %s
+            for no key update of application
+            for share of assignment, staff
+        )
+        update hirewise.application_cv_profiles as saved
+        set recruiter_profile = %s,
+            revision = gen_random_uuid()
+        from assigned_application as application
+        where saved.application_id = application.id
+          and saved.upload_id = application.upload_id
+          and saved.status = 'parsed'
+          and saved.revision = %s
+        returning saved.status, saved.recruiter_profile, saved.review_reason,
+                  saved.revision, true
+        """,
+        (
+            recruiter_id,
+            vacancy_id,
+            application_id,
+            upload_id,
+            Jsonb(change.profile.model_dump(mode="json")),
+            change.expected_revision,
+        ),
+    ).fetchone()
+
+
+@router.patch("/cv-profile", response_model=CvProfileResult)
+def update_cv_profile(
+    vacancy_id: UUID,
+    application_id: UUID,
+    change: CvCorrectionRequest,
+    response: Response,
+    recruiter: Account = Depends(require_recruiter),
+) -> CvProfileResult:
+    response.headers.update(PRIVATE_HEADERS)
+    row = load_cv_source(recruiter.id, vacancy_id, application_id)
+    upload_id, storage_key, status, _, _, revision, _ = row
+
+    if status != "parsed" or revision != change.expected_revision:
+        raise HTTPException(
+            409, "The CV profile changed. Load the latest profile.", headers=PRIVATE_HEADERS
+        )
+
+    try:
+        page_count = len(read_cv_pages(read_candidate_cv_pdf(storage_key)))
+    except (CvNeedsReview, ValueError) as error:
+        raise HTTPException(
+            422, "Could not verify the submitted CV pages.", headers=PRIVATE_HEADERS
+        ) from error
+    except (httpx.HTTPError, KeyError) as error:
+        logger.warning("CV source lookup for correction failed (%s)", type(error).__name__)
+        raise HTTPException(
+            503, "Could not load the submitted CV. Try again.", headers=PRIVATE_HEADERS
+        ) from error
+
+    items = change.profile.skills + change.profile.qualifications + change.profile.experience
+    if any(item.page > page_count for item in items):
+        raise HTTPException(
+            422, f"A cited page exceeds the PDF page count of {page_count}.", headers=PRIVATE_HEADERS
+        )
+
+    try:
+        with db_connection() as connection:
+            saved = save_cv_correction(
+                connection, recruiter.id, vacancy_id, application_id, upload_id, change
+            )
+            if saved is None:
+                current = read_cv_source(connection, recruiter.id, vacancy_id, application_id)
+                if current is None:
+                    raise HTTPException(404, "Application not found.", headers=PRIVATE_HEADERS)
+                raise HTTPException(
+                    409, "The CV profile changed. Load the latest profile.", headers=PRIVATE_HEADERS
+                )
+    except (psycopg.Error, KeyError) as error:
+        logger.warning("CV correction save failed (%s)", type(error).__name__)
+        raise HTTPException(
+            503, "Could not save the CV details. Try again.", headers=PRIVATE_HEADERS
+        ) from error
+
+    return profile_response(*saved)
