@@ -225,6 +225,8 @@ export default function CvProfile({
           key={data.revision}
           path={`${path}/match-score`}
           accessToken={accessToken}
+          revision={data.revision}
+          onReload={() => startRequest('GET')}
         />
       )}
     </section>

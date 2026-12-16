@@ -3,12 +3,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 type Method = 'GET' | 'POST'
 
 type MatchResult =
-  | { status: 'ready'; score: number; matched_weight: number; total_weight: number }
-  | { status: 'not_scored' | 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
+  | {
+      status: 'ready'
+      cv_revision: string
+      criteria_version: number
+      score: number
+      matched_weight: number
+      total_weight: number
+    }
+  | { status: 'not_scored'; cv_revision: string }
+  | { status: 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
 
 type ViewState =
   | { kind: 'pending'; method: Method }
   | { kind: 'error'; method: Method }
+  | { kind: 'stale' }
   | { kind: 'loaded'; result: MatchResult }
 
 const messages = {
@@ -17,12 +26,18 @@ const messages = {
   unsupported_criteria: 'The approved criteria contain a skill that needs a supported mapping.',
 }
 
+const buttonClass = 'rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2'
+
 export default function CvMatchScore({
   path,
   accessToken,
+  revision,
+  onReload,
 }: {
   path: string
   accessToken: string
+  revision: string
+  onReload: () => void
 }) {
   const [state, setState] = useState<ViewState>({ kind: 'pending', method: 'GET' })
   const activeRequest = useRef<AbortController | null>(null)
@@ -41,7 +56,11 @@ export default function CvMatchScore({
       if (!response.ok) throw new Error('Match score request failed.')
 
       const result: MatchResult = await response.json()
-      if (!controller.signal.aborted) {
+      if (controller.signal.aborted) return
+
+      if ('cv_revision' in result && result.cv_revision !== revision) {
+        setState({ kind: 'stale' })
+      } else {
         setState({ kind: 'loaded', result })
       }
     }).catch(() => {
@@ -49,7 +68,7 @@ export default function CvMatchScore({
         setState({ kind: 'error', method })
       }
     })
-  }, [path, accessToken])
+  }, [path, accessToken, revision])
 
   useEffect(() => {
     void request('GET')
@@ -75,7 +94,16 @@ export default function CvMatchScore({
         <>
           <p role="alert">Could not load the match score.</p>
           <button type="button" onClick={() => startRequest(state.method)}>
-            Try again
+            {state.method === 'POST' ? 'Calculate match score' : 'Try again'}
+          </button>
+        </>
+      )}
+
+      {state.kind === 'stale' && (
+        <>
+          <p role="status">The CV profile has changed. Reload it to view its match score.</p>
+          <button type="button" className={buttonClass} onClick={onReload}>
+            Reload CV profile
           </button>
         </>
       )}
@@ -90,11 +118,12 @@ export default function CvMatchScore({
               {state.result.matched_weight} of {state.result.total_weight} weighted points supported.
               {' '}Review the CV for skills with missing evidence.
             </p>
+            <p className="text-sm">Approved criteria version {state.result.criteria_version}</p>
           </>
         ) : state.result.status === 'not_scored' ? (
           <button
             type="button"
-            className="rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2"
+            className={buttonClass}
             onClick={() => startRequest('POST')}
           >
             Calculate match score
