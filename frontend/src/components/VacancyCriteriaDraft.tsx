@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import VacancyCriteriaApproval from './VacancyCriteriaApproval'
 import VacancyCriteriaEditor, {
   type CriteriaDraft,
   type RevisionedCriteriaDraft,
@@ -80,7 +81,8 @@ export default function VacancyCriteriaDraft({
   const editButton = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
-  const path = '/api/staff/recruiter/vacancies/' + encodeURIComponent(vacancyId) + '/criteria-draft'
+  const vacancyPath = '/api/staff/recruiter/vacancies/' + encodeURIComponent(vacancyId)
+  const path = vacancyPath + '/criteria-draft'
 
   const request = useCallback((method: Method) => {
     activeRequest.current?.abort()
@@ -114,7 +116,7 @@ export default function VacancyCriteriaDraft({
     setEditing(false)
   }
 
-  function reloadAfterConflict() {
+  function reloadDraft() {
     setEditing(false)
     setShowSaved(false)
     setView({ kind: 'loading', method: 'GET' })
@@ -168,7 +170,7 @@ export default function VacancyCriteriaDraft({
           accessToken={accessToken}
           onSave={finishEditing}
           onCancel={() => finishEditing()}
-          onReload={reloadAfterConflict}
+          onReload={reloadDraft}
         />
       )}
       {draft && !showEditor && (
@@ -215,6 +217,15 @@ export default function VacancyCriteriaDraft({
             </button>
           )}
         </>
+      )}
+      {result && !editing && (
+        <VacancyCriteriaApproval
+          key={vacancyPath + ':' + (draft ? draft.id + ':' + draft.revision : 'no-draft')}
+          path={vacancyPath + '/criteria-approval'}
+          draft={draft}
+          accessToken={accessToken}
+          onReloadDraft={reloadDraft}
+        />
       )}
     </section>
   )
