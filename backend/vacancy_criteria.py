@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from contextlib import contextmanager
+from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
 from unicodedata import normalize
@@ -22,15 +23,19 @@ logger = logging.getLogger(__name__)
 PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
 MAX_DESCRIPTION_CHARS = 12_000
 
-READ_VACANCY_SQL = """
+ASSIGNED_VACANCY_SQL = """
     select vacancy.description
     from hirewise.recruiter_vacancy_assignments as assignment
     join hirewise.staff_roles as staff
       on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
     join hirewise.vacancies as vacancy on vacancy.id = assignment.vacancy_id
     where assignment.recruiter_id = %s and assignment.vacancy_id = %s
-    for share of vacancy, assignment, staff
 """
+
+READ_VACANCY_SQL = ASSIGNED_VACANCY_SQL + " for share of vacancy, assignment, staff"
+LOCK_VACANCY_FOR_APPROVAL_SQL = (
+    ASSIGNED_VACANCY_SQL + " for no key update of vacancy for share of assignment, staff"
+)
 
 DRAFT_COLUMNS = "id, criteria, edited_criteria, revision"
 
@@ -57,6 +62,24 @@ UPDATE_DRAFT_SQL = f"""
         revision = revision + 1
     where vacancy_id = %s and description_sha256 = %s and id = %s and revision = %s
     returning {DRAFT_COLUMNS}
+"""
+
+VERSION_COLUMNS = "id, version, draft_id, draft_revision, approved_at, criteria"
+
+READ_LATEST_VERSION_SQL = f"""
+    select {VERSION_COLUMNS}
+    from hirewise.vacancy_criteria_versions
+    where vacancy_id = %s
+    order by version desc
+    limit 1
+"""
+
+INSERT_VERSION_SQL = f"""
+    insert into hirewise.vacancy_criteria_versions (
+        vacancy_id, version, draft_id, draft_revision, criteria, approved_by
+    )
+    values (%s, %s, %s, %s, %s, %s)
+    returning {VERSION_COLUMNS}
 """
 
 
@@ -95,15 +118,38 @@ class DraftResponse(BaseModel):
     draft: SavedDraft | None = None
 
 
+class DraftReference(BaseModel):
+    id: UUID
+    revision: int
+
+
+class CriteriaVersion(BaseModel):
+    id: UUID
+    version: int
+    draft_id: UUID
+    draft_revision: int
+    approved_at: datetime
+    criteria: list[SavedSkill] = Field(min_length=1, max_length=16)
+
+
+class CriteriaApprovalResponse(BaseModel):
+    status: Literal["not_approved", "approved", "needs_approval"]
+    current_draft: DraftReference | None
+    approval: CriteriaVersion | None
+
+
 def normalized_text(text: str) -> str:
     return " ".join(normalize("NFKC", text).casefold().split())
 
 
-class DraftEdits(BaseModel):
+class DraftVersionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     draft_id: UUID
     expected_revision: Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
+
+
+class DraftEdits(DraftVersionRequest):
     criteria: list[SkillChoice] = Field(min_length=1, max_length=16)
 
     @field_validator("criteria")
@@ -185,19 +231,22 @@ def generate_criteria(description: str) -> list[DraftSkill]:
 
 
 @contextmanager
-def criteria_transaction():
+def criteria_transaction(resource: str = "criteria draft"):
     try:
         with db_connection() as connection, connection.transaction():
             yield connection
     except (psycopg.Error, KeyError, ValueError) as error:
-        logger.warning("Criteria draft database request failed (%s)", type(error).__name__)
+        logger.warning("Database request for %s failed (%s)", resource, type(error).__name__)
         raise HTTPException(
-            503, "Could not load or save the criteria draft.", headers=PRIVATE_HEADERS
+            503, f"Could not load or save the {resource}.", headers=PRIVATE_HEADERS
         ) from error
 
 
-def read_assigned_description(connection, recruiter_id: UUID, vacancy_id: UUID) -> str:
-    row = connection.execute(READ_VACANCY_SQL, (recruiter_id, vacancy_id)).fetchone()
+def read_assigned_description(
+    connection, recruiter_id: UUID, vacancy_id: UUID, *, lock_for_approval: bool = False
+) -> str:
+    query = LOCK_VACANCY_FOR_APPROVAL_SQL if lock_for_approval else READ_VACANCY_SQL
+    row = connection.execute(query, (recruiter_id, vacancy_id)).fetchone()
     if row is None:
         raise HTTPException(404, "Vacancy not found.", headers=PRIVATE_HEADERS)
     return row[0]
@@ -218,12 +267,16 @@ def read_saved_draft(connection, key: tuple[UUID, str]) -> SavedDraft | None:
     return draft_from_row(row) if row is not None else None
 
 
+def criteria_key(vacancy_id: UUID, description: str) -> tuple[UUID, str]:
+    return vacancy_id, sha256(description.encode("utf-8")).hexdigest()
+
+
 def read_current_draft(
     recruiter_id: UUID, vacancy_id: UUID
 ) -> tuple[str, tuple[UUID, str], SavedDraft | None]:
     with criteria_transaction() as connection:
         description = read_assigned_description(connection, recruiter_id, vacancy_id)
-        key = (vacancy_id, sha256(description.encode("utf-8")).hexdigest())
+        key = criteria_key(vacancy_id, description)
         return description, key, read_saved_draft(connection, key)
 
 
@@ -299,7 +352,7 @@ def edit_criteria_draft(
     response.headers.update(PRIVATE_HEADERS)
     with criteria_transaction() as connection:
         description = read_assigned_description(connection, recruiter.id, vacancy_id)
-        key = (vacancy_id, sha256(description.encode("utf-8")).hexdigest())
+        key = criteria_key(vacancy_id, description)
         row = connection.execute(READ_DRAFT_SQL, key).fetchone()
         if row is None:
             raise draft_changed()
@@ -328,3 +381,83 @@ def edit_criteria_draft(
         saved = draft_from_row(updated)
 
     return DraftResponse(status="drafted", draft=saved)
+
+
+def version_from_row(row) -> CriteriaVersion:
+    version_id, version, draft_id, draft_revision, approved_at, criteria = row
+    return CriteriaVersion(
+        id=version_id,
+        version=version,
+        draft_id=draft_id,
+        draft_revision=draft_revision,
+        approved_at=approved_at,
+        criteria=criteria,
+    )
+
+
+def read_latest_version(connection, vacancy_id: UUID) -> CriteriaVersion | None:
+    row = connection.execute(READ_LATEST_VERSION_SQL, (vacancy_id,)).fetchone()
+    return version_from_row(row) if row is not None else None
+
+
+def approval_response(
+    draft: SavedDraft | None, approval: CriteriaVersion | None
+) -> CriteriaApprovalResponse:
+    current = DraftReference(id=draft.id, revision=draft.revision) if draft else None
+    if approval is None:
+        status = "not_approved"
+    elif current and current.id == approval.draft_id and current.revision == approval.draft_revision:
+        status = "approved"
+    else:
+        status = "needs_approval"
+
+    return CriteriaApprovalResponse(status=status, current_draft=current, approval=approval)
+
+
+@router.get("/criteria-approval", response_model=CriteriaApprovalResponse)
+def get_criteria_approval(
+    vacancy_id: UUID,
+    response: Response,
+    recruiter: Account = Depends(require_recruiter),
+) -> CriteriaApprovalResponse:
+    response.headers.update(PRIVATE_HEADERS)
+    with criteria_transaction("criteria approval") as connection:
+        description = read_assigned_description(connection, recruiter.id, vacancy_id)
+        draft = read_saved_draft(connection, criteria_key(vacancy_id, description))
+        latest = read_latest_version(connection, vacancy_id)
+        return approval_response(draft, latest)
+
+
+@router.post("/criteria-approval", response_model=CriteriaApprovalResponse)
+def approve_criteria(
+    vacancy_id: UUID,
+    approval: DraftVersionRequest,
+    response: Response,
+    recruiter: Account = Depends(require_recruiter),
+) -> CriteriaApprovalResponse:
+    response.headers.update(PRIVATE_HEADERS)
+    with criteria_transaction("criteria approval") as connection:
+        # Serialize approvals and exclude saves against this vacancy until the snapshot is stored.
+        description = read_assigned_description(
+            connection, recruiter.id, vacancy_id, lock_for_approval=True
+        )
+        draft = read_saved_draft(connection, criteria_key(vacancy_id, description))
+        if (
+            draft is None
+            or draft.id != approval.draft_id
+            or draft.revision != approval.expected_revision
+        ):
+            raise draft_changed()
+
+        latest = read_latest_version(connection, vacancy_id)
+        state = approval_response(draft, latest)
+        if state.status == "approved":
+            return state
+
+        version = latest.version + 1 if latest else 1
+        snapshot = Jsonb([skill.model_dump(mode="json") for skill in draft.criteria])
+        stored = connection.execute(
+            INSERT_VERSION_SQL,
+            (vacancy_id, version, draft.id, draft.revision, snapshot, recruiter.id),
+        ).fetchone()
+        return approval_response(draft, version_from_row(stored))
