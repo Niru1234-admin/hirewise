@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Button } from './base/buttons/button'
 import SubmittedCv from './SubmittedCv'
 import CvProfile from './CvProfile'
+import VacancyCriteriaDraft from './VacancyCriteriaDraft'
 
 type Vacancy = { id: string; title: string }
 
@@ -460,11 +461,18 @@ export default function RecruiterApplicants({ accessToken }: { accessToken: stri
           </div>
 
           {selectedVacancy && (
-            <ApplicantList
-              key={selectedVacancy.id}
-              vacancyId={selectedVacancy.id}
-              accessToken={accessToken}
-            />
+            <>
+              <VacancyCriteriaDraft
+                key={`criteria-${selectedVacancy.id}`}
+                vacancyId={selectedVacancy.id}
+                accessToken={accessToken}
+              />
+              <ApplicantList
+                key={selectedVacancy.id}
+                vacancyId={selectedVacancy.id}
+                accessToken={accessToken}
+              />
+            </>
           )}
         </>
       )}
