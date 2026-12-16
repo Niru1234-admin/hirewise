@@ -11,7 +11,7 @@ import httpx
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from account import Account
 from cv_uploads import db_connection
@@ -32,27 +32,42 @@ READ_VACANCY_SQL = """
     for share of vacancy, assignment, staff
 """
 
-READ_DRAFT_SQL = """
-    select id, criteria
+DRAFT_COLUMNS = "id, criteria, edited_criteria, revision"
+
+READ_DRAFT_SQL = f"""
+    select {DRAFT_COLUMNS}
     from hirewise.vacancy_criteria_drafts
     where vacancy_id = %s and description_sha256 = %s
 """
 
-INSERT_DRAFT_SQL = """
+INSERT_DRAFT_SQL = f"""
     insert into hirewise.vacancy_criteria_drafts (
         vacancy_id, description_sha256, criteria, created_by
     )
     values (%s, %s, %s, %s)
     on conflict (vacancy_id, description_sha256) do nothing
-    returning id, criteria
+    returning {DRAFT_COLUMNS}
+"""
+
+UPDATE_DRAFT_SQL = f"""
+    update hirewise.vacancy_criteria_drafts
+    set edited_criteria = %s,
+        edited_by = %s,
+        edited_at = now(),
+        revision = revision + 1
+    where vacancy_id = %s and description_sha256 = %s and id = %s and revision = %s
+    returning {DRAFT_COLUMNS}
 """
 
 
-class DraftSkill(BaseModel):
+class SkillChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     priority: Literal["must_have", "nice_to_have"]
+
+
+class DraftSkill(SkillChoice):
     source_excerpt: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)
     ]
@@ -64,8 +79,15 @@ class GeneratedDraft(BaseModel):
     criteria: list[DraftSkill] = Field(max_length=16)
 
 
-class SavedDraft(GeneratedDraft):
+class SavedSkill(SkillChoice):
+    source_excerpt: Annotated[str, StringConstraints(max_length=240)]
+
+
+class SavedDraft(BaseModel):
     id: UUID
+    revision: int
+    edited: bool
+    criteria: list[SavedSkill] = Field(min_length=1, max_length=16)
 
 
 class DraftResponse(BaseModel):
@@ -75,6 +97,27 @@ class DraftResponse(BaseModel):
 
 def normalized_text(text: str) -> str:
     return " ".join(normalize("NFKC", text).casefold().split())
+
+
+class DraftEdits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: UUID
+    expected_revision: Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
+    criteria: list[SkillChoice] = Field(min_length=1, max_length=16)
+
+    @field_validator("criteria")
+    @classmethod
+    def validate_skill_names(cls, criteria: list[SkillChoice]) -> list[SkillChoice]:
+        names = set()
+        for skill in criteria:
+            label = normalized_text(skill.name)
+            if not any(character.isalnum() for character in label):
+                raise ValueError("Each skill name must contain a letter or number.")
+            if label in names:
+                raise ValueError("Each skill can appear only once across both priorities.")
+            names.add(label)
+        return criteria
 
 
 def contains_phrase(text: str, phrase: str) -> bool:
@@ -160,9 +203,19 @@ def read_assigned_description(connection, recruiter_id: UUID, vacancy_id: UUID) 
     return row[0]
 
 
+def draft_from_row(row) -> SavedDraft:
+    draft_id, generated_criteria, edited_criteria, revision = row
+    return SavedDraft(
+        id=draft_id,
+        revision=revision,
+        edited=edited_criteria is not None,
+        criteria=generated_criteria if edited_criteria is None else edited_criteria,
+    )
+
+
 def read_saved_draft(connection, key: tuple[UUID, str]) -> SavedDraft | None:
     row = connection.execute(READ_DRAFT_SQL, key).fetchone()
-    return SavedDraft(id=row[0], criteria=row[1]) if row is not None else None
+    return draft_from_row(row) if row is not None else None
 
 
 def read_current_draft(
@@ -220,11 +273,58 @@ def create_criteria_draft(
         criteria = Jsonb([skill.model_dump(mode="json") for skill in skills])
         row = connection.execute(INSERT_DRAFT_SQL, (*key, criteria, recruiter.id)).fetchone()
         if row is not None:
-            saved = SavedDraft(id=row[0], criteria=row[1])
+            saved = draft_from_row(row)
         else:
             # Another POST may have saved this description while Ollama was running.
             saved = read_saved_draft(connection, key)
             if saved is None:
                 raise HTTPException(409, "The draft changed. Reload it.", headers=PRIVATE_HEADERS)
+
+    return DraftResponse(status="drafted", draft=saved)
+
+
+def draft_changed() -> HTTPException:
+    return HTTPException(
+        409, "The vacancy description or draft changed. Reload the draft.", headers=PRIVATE_HEADERS
+    )
+
+
+@router.patch("/criteria-draft", response_model=DraftResponse)
+def edit_criteria_draft(
+    vacancy_id: UUID,
+    edits: DraftEdits,
+    response: Response,
+    recruiter: Account = Depends(require_recruiter),
+) -> DraftResponse:
+    response.headers.update(PRIVATE_HEADERS)
+    with criteria_transaction() as connection:
+        description = read_assigned_description(connection, recruiter.id, vacancy_id)
+        key = (vacancy_id, sha256(description.encode("utf-8")).hexdigest())
+        row = connection.execute(READ_DRAFT_SQL, key).fetchone()
+        if row is None:
+            raise draft_changed()
+
+        draft_id, generated_criteria, _, revision = row
+        if draft_id != edits.draft_id or revision != edits.expected_revision:
+            raise draft_changed()
+
+        excerpts = {
+            (normalized_text(skill["name"]), skill["priority"]): skill["source_excerpt"]
+            for skill in generated_criteria
+        }
+        revised_criteria = [
+            {
+                **skill.model_dump(mode="json"),
+                "source_excerpt": excerpts.get((normalized_text(skill.name), skill.priority), ""),
+            }
+            for skill in edits.criteria
+        ]
+        updated = connection.execute(
+            UPDATE_DRAFT_SQL,
+            (Jsonb(revised_criteria), recruiter.id, *key, edits.draft_id, edits.expected_revision),
+        ).fetchone()
+        if updated is None:
+            raise draft_changed()
+        saved = draft_from_row(updated)
 
     return DraftResponse(status="drafted", draft=saved)
