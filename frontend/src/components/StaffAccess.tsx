@@ -48,11 +48,21 @@ export default function StaffAccess({ workspace }: { workspace: boolean }) {
   const [passwordError, setPasswordError] = useState('')
   const emailInput = useRef<HTMLInputElement>(null)
   const passwordInput = useRef<HTMLInputElement>(null)
+  const currentUserId = useRef<string | null>(null)
 
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      const nextUserId = nextSession?.user.id ?? null
+      const userChanged = nextUserId !== currentUserId.current
+
+      currentUserId.current = nextUserId
       setSession(nextSession)
-      setState(nextSession ? 'checking' : 'signed-out')
+
+      if (nextSession === null) {
+        setState('signed-out')
+      } else if (userChanged) {
+        setState('checking')
+      }
     })
 
     return () => data.subscription.unsubscribe()
