@@ -52,6 +52,7 @@ MatchStatus = Literal[
     "ready",
     "not_scored",
     "profile_unavailable",
+    "withdrawn",
     "no_approved_criteria",
     "unsupported_criteria",
     "score_unavailable",
@@ -93,7 +94,9 @@ def load_ranked_applicants(
         if filters.matches(name, stage, cv_skills):
             visible_ids.add(application_id)
 
-        if not profile_ready:
+        if stage == "withdrawn":
+            match_status = "withdrawn"
+        elif not profile_ready:
             match_status = "profile_unavailable"
         elif blocked is not None:
             match_status = blocked
@@ -112,7 +115,7 @@ def load_ranked_applicants(
             cv_needs_review=needs_review,
             match_status=match_status,
             match_score=score if match_status == "ready" else None,
-            criteria_version=usable_approval.version if usable_approval else None,
+            criteria_version=usable_approval.version if usable_approval and stage != "withdrawn" else None,
         ))
 
     # A stable sort keeps the database's submission time and ID order for ties.
