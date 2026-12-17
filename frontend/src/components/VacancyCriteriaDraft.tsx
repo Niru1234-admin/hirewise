@@ -70,9 +70,11 @@ async function fetchDraft(
 export default function VacancyCriteriaDraft({
   vacancyId,
   accessToken,
+  onCriteriaChanged,
 }: {
   vacancyId: string
   accessToken: string
+  onCriteriaChanged?: () => void
 }) {
   const titleId = useId()
   const [view, setView] = useState<View>({ kind: 'loading', method: 'GET' })
@@ -91,9 +93,11 @@ export default function VacancyCriteriaDraft({
 
     void fetchDraft(path, accessToken, method, controller.signal).then(result => {
       if (activeRequest.current === controller) activeRequest.current = null
-      if (!controller.signal.aborted) setView(result)
+      if (controller.signal.aborted) return
+      setView(result)
+      if (method === 'POST' && result.kind === 'ready') onCriteriaChanged?.()
     })
-  }, [path, accessToken])
+  }, [path, accessToken, onCriteriaChanged])
 
   useEffect(() => {
     request('GET')
@@ -110,6 +114,7 @@ export default function VacancyCriteriaDraft({
     if (saved) {
       activeRequest.current?.abort()
       setView({ kind: 'ready', result: { status: 'drafted', draft: saved } })
+      onCriteriaChanged?.()
     }
     restoreFocus.current = true
     setShowSaved(Boolean(saved))
@@ -225,6 +230,7 @@ export default function VacancyCriteriaDraft({
           draft={draft}
           accessToken={accessToken}
           onReloadDraft={reloadDraft}
+          onCriteriaChanged={onCriteriaChanged}
         />
       )}
     </section>

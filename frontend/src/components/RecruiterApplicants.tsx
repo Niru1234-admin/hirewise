@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button } from './base/buttons/button'
+import ApplicantMatchScore, { type ApplicantMatchFields } from './ApplicantMatchScore'
 import SubmittedCv from './SubmittedCv'
 import CvProfile from './CvProfile'
 import VacancyCriteriaDraft from './VacancyCriteriaDraft'
@@ -14,7 +15,7 @@ type Applicant = {
   status: string
 }
 
-type ListedApplicant = Applicant & { cv_needs_review: boolean }
+type ListedApplicant = Applicant & { cv_needs_review: boolean } & Partial<ApplicantMatchFields>
 
 type ApplicantDetail = Applicant & {
   vacancy_id: string
@@ -84,10 +85,10 @@ function useRecruiterData<T>(path: string, accessToken: string) {
     return () => controller.abort()
   }, [path, accessToken, attempt])
 
-  function retry() {
+  const retry = useCallback(() => {
     setState({ kind: 'loading' })
     setAttempt(value => value + 1)
-  }
+  }, [])
 
   return { state, retry, setState }
 }
@@ -309,15 +310,85 @@ function ApplicantStageDetail({
   )
 }
 
-function ApplicantList({
-  vacancyId,
-  accessToken,
-}: { vacancyId: string; accessToken: string }) {
-  const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants`
-  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(path, accessToken)
+type ApplicantListProps = {
+  vacancyId: string
+  accessToken: string
+  rankingRefresh: number
+}
+
+type ApplicantListResultsProps = ApplicantListProps & {
+  rankByMatch: boolean
+  selectedApplicationId: string | null
+  setSelectedApplicationId: (id: string | null) => void
+  manualReviewOnly: boolean
+  setManualReviewOnly: (checked: boolean) => void
+}
+
+function ApplicantList({ refreshRanking, ...props }: ApplicantListProps & { refreshRanking: () => void }) {
+  const [rankByMatch, setRankByMatch] = useState(false)
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
   const [manualReviewOnly, setManualReviewOnly] = useState(false)
+
+  return (
+    <div className="min-w-0 space-y-3">
+      {selectedApplicationId === null && (
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+            Sort applicants
+            <select
+              className="min-w-0 rounded-md border px-2 py-2 focus-visible:outline-2"
+              value={rankByMatch ? 'match' : 'recent'}
+              onChange={event => setRankByMatch(event.target.value === 'match')}
+            >
+              <option value="recent">Newest first</option>
+              <option value="match">CV match score</option>
+            </select>
+          </label>
+          {rankByMatch && (
+            <button
+              type="button"
+              className="rounded-md border px-3 py-2 text-sm focus-visible:outline-2"
+              onClick={refreshRanking}
+            >
+              Refresh ranking
+            </button>
+          )}
+        </div>
+      )}
+      <ApplicantListResults
+        key={rankByMatch ? 'match' : 'recent'}
+        {...props}
+        rankByMatch={rankByMatch}
+        selectedApplicationId={selectedApplicationId}
+        setSelectedApplicationId={setSelectedApplicationId}
+        manualReviewOnly={manualReviewOnly}
+        setManualReviewOnly={setManualReviewOnly}
+      />
+    </div>
+  )
+}
+
+function ApplicantListResults({
+  vacancyId,
+  accessToken,
+  rankingRefresh,
+  rankByMatch,
+  selectedApplicationId,
+  setSelectedApplicationId,
+  manualReviewOnly,
+  setManualReviewOnly,
+}: ApplicantListResultsProps) {
+  const list = rankByMatch ? 'ranked-applicants' : 'applicants'
+  const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/${list}`
+  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(path, accessToken)
+  const lastRankingRefresh = useRef(rankingRefresh)
   const returnFocusTo = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (lastRankingRefresh.current === rankingRefresh) return
+    lastRankingRefresh.current = rankingRefresh
+    if (rankByMatch && selectedApplicationId === null) retry()
+  }, [rankingRefresh, rankByMatch, retry, selectedApplicationId])
 
   if (selectedApplicationId) {
     return (
@@ -372,8 +443,13 @@ function ApplicantList({
       {visibleApplicants.length === 0 ? (
         <p role="status">No applications need manual CV review for this vacancy.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        <div
+          className={rankByMatch ? 'overflow-x-auto focus-visible:outline-2' : 'overflow-x-auto'}
+          role={rankByMatch ? 'region' : undefined}
+          aria-label={rankByMatch ? 'Applicants table' : undefined}
+          tabIndex={rankByMatch ? 0 : undefined}
+        >
+          <table className={rankByMatch ? 'w-full min-w-[36rem] text-left text-sm' : 'w-full text-left text-sm'}>
             <caption className="sr-only">
               {manualReviewOnly
                 ? 'Applications requiring manual CV review'
@@ -384,6 +460,9 @@ function ApplicantList({
                 <th scope="col" className="px-2 py-2">Applicant</th>
                 <th scope="col" className="px-2 py-2">Submitted (Sri Lanka time)</th>
                 <th scope="col" className="px-2 py-2">Status</th>
+                {rankByMatch && (
+                  <th scope="col" aria-sort="descending" className="px-2 py-2">CV match score</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -417,6 +496,11 @@ function ApplicantList({
                   <td className="px-2 py-2 capitalize">
                     {applicant.status.replace(/_/g, ' ')}
                   </td>
+                  {rankByMatch && (
+                    <td className="px-2 py-2">
+                      <ApplicantMatchScore applicant={applicant} />
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -430,6 +514,10 @@ function ApplicantList({
 export default function RecruiterApplicants({ accessToken }: { accessToken: string }) {
   const { state, retry } = useRecruiterData<Vacancy[]>(vacanciesPath, accessToken)
   const [vacancyId, setVacancyId] = useState('')
+  const [rankingRefresh, setRankingRefresh] = useState(0)
+  const refreshRanking = useCallback(() => {
+    setRankingRefresh(current => current + 1)
+  }, [])
   const selectedVacancy = state.kind === 'ready'
     ? state.data.find(vacancy => vacancy.id === vacancyId)
     : undefined
@@ -466,11 +554,14 @@ export default function RecruiterApplicants({ accessToken }: { accessToken: stri
                 key={`criteria-${selectedVacancy.id}`}
                 vacancyId={selectedVacancy.id}
                 accessToken={accessToken}
+                onCriteriaChanged={refreshRanking}
               />
               <ApplicantList
                 key={selectedVacancy.id}
                 vacancyId={selectedVacancy.id}
                 accessToken={accessToken}
+                rankingRefresh={rankingRefresh}
+                refreshRanking={refreshRanking}
               />
             </>
           )}
