@@ -64,11 +64,13 @@ export default function VacancyCriteriaApproval({
   draft,
   accessToken,
   onReloadDraft,
+  onCriteriaChanged,
 }: {
   path: string
   draft: Pick<CriteriaDraft, 'id' | 'revision'> | null
   accessToken: string
   onReloadDraft: () => void
+  onCriteriaChanged?: () => void
 }) {
   const id = useId()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -81,9 +83,11 @@ export default function VacancyCriteriaApproval({
 
     void fetchApproval(path, accessToken, controller.signal, payload).then(result => {
       if (activeRequest.current === controller) activeRequest.current = null
-      if (!controller.signal.aborted) setView(result)
+      if (controller.signal.aborted) return
+      setView(result)
+      if (payload && result.kind === 'ready') onCriteriaChanged?.()
     })
-  }, [path, accessToken])
+  }, [path, accessToken, onCriteriaChanged])
 
   useEffect(() => {
     void request()
