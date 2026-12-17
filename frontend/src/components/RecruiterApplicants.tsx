@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, RefObject } from 'react'
 import { Button } from './base/buttons/button'
+import ApplicantFiltersForm from './ApplicantFiltersForm'
 import ApplicantMatchScore, { type ApplicantMatchFields } from './ApplicantMatchScore'
 import SubmittedCv from './SubmittedCv'
 import CvProfile from './CvProfile'
@@ -318,6 +319,8 @@ type ApplicantListProps = {
 
 type ApplicantListResultsProps = ApplicantListProps & {
   rankByMatch: boolean
+  filterQuery: string
+  sortControl: RefObject<HTMLSelectElement | null>
   selectedApplicationId: string | null
   setSelectedApplicationId: (id: string | null) => void
   manualReviewOnly: boolean
@@ -328,37 +331,51 @@ function ApplicantList({ refreshRanking, ...props }: ApplicantListProps & { refr
   const [rankByMatch, setRankByMatch] = useState(false)
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
   const [manualReviewOnly, setManualReviewOnly] = useState(false)
+  const [appliedFilters, setAppliedFilters] = useState({ query: '', revision: 0 })
+  const sortControl = useRef<HTMLSelectElement>(null)
 
   return (
     <div className="min-w-0 space-y-3">
-      {selectedApplicationId === null && (
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-            Sort applicants
-            <select
-              className="min-w-0 rounded-md border px-2 py-2 focus-visible:outline-2"
-              value={rankByMatch ? 'match' : 'recent'}
-              onChange={event => setRankByMatch(event.target.value === 'match')}
-            >
-              <option value="recent">Newest first</option>
-              <option value="match">CV match score</option>
-            </select>
-          </label>
-          {rankByMatch && (
-            <button
-              type="button"
-              className="rounded-md border px-3 py-2 text-sm focus-visible:outline-2"
-              onClick={refreshRanking}
-            >
-              Refresh ranking
-            </button>
-          )}
+      <div hidden={selectedApplicationId !== null}>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+              Sort applicants
+              <select
+                ref={sortControl}
+                className="min-w-0 rounded-md border px-2 py-2 focus-visible:outline-2"
+                value={rankByMatch ? 'match' : 'recent'}
+                onChange={event => setRankByMatch(event.target.value === 'match')}
+              >
+                <option value="recent">Newest first</option>
+                <option value="match">CV match score</option>
+              </select>
+            </label>
+            {rankByMatch && (
+              <button
+                type="button"
+                className="rounded-md border px-3 py-2 text-sm focus-visible:outline-2"
+                onClick={refreshRanking}
+              >
+                Refresh ranking
+              </button>
+            )}
+          </div>
+          <ApplicantFiltersForm
+            onApply={query => setAppliedFilters(current => ({ query, revision: current.revision + 1 }))}
+            onClear={() => {
+              setAppliedFilters(current => ({ ...current, query: '' }))
+              setManualReviewOnly(false)
+            }}
+          />
         </div>
-      )}
+      </div>
       <ApplicantListResults
-        key={rankByMatch ? 'match' : 'recent'}
+        key={`${rankByMatch ? 'match' : 'recent'}:${appliedFilters.revision}:${appliedFilters.query}`}
         {...props}
         rankByMatch={rankByMatch}
+        filterQuery={appliedFilters.query}
+        sortControl={sortControl}
         selectedApplicationId={selectedApplicationId}
         setSelectedApplicationId={setSelectedApplicationId}
         manualReviewOnly={manualReviewOnly}
@@ -373,6 +390,8 @@ function ApplicantListResults({
   accessToken,
   rankingRefresh,
   rankByMatch,
+  filterQuery,
+  sortControl,
   selectedApplicationId,
   setSelectedApplicationId,
   manualReviewOnly,
@@ -380,7 +399,8 @@ function ApplicantListResults({
 }: ApplicantListResultsProps) {
   const list = rankByMatch ? 'ranked-applicants' : 'applicants'
   const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/${list}`
-  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(path, accessToken)
+  const requestPath = filterQuery ? `${path}?${filterQuery}` : path
+  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(requestPath, accessToken)
   const lastRankingRefresh = useRef(rankingRefresh)
   const returnFocusTo = useRef<string | null>(null)
 
@@ -389,6 +409,19 @@ function ApplicantListResults({
     lastRankingRefresh.current = rankingRefresh
     if (rankByMatch && selectedApplicationId === null) retry()
   }, [rankingRefresh, rankByMatch, retry, selectedApplicationId])
+
+  useEffect(() => {
+    const target = returnFocusTo.current
+    if (!target || selectedApplicationId !== null || state.kind !== 'ready') return
+
+    const stillVisible = state.data.some(applicant => (
+      applicant.application_id === target && (!manualReviewOnly || applicant.cv_needs_review)
+    ))
+    if (!stillVisible) {
+      returnFocusTo.current = null
+      sortControl.current?.focus()
+    }
+  }, [selectedApplicationId, state, manualReviewOnly, sortControl])
 
   if (selectedApplicationId) {
     return (
@@ -422,7 +455,11 @@ function ApplicantListResults({
   if (state.kind === 'loading') return <p role="status">Loading applicants…</p>
   if (state.kind === 'error') return <LoadError message={state.message} retry={retry} />
   if (state.data.length === 0) {
-    return <p role="status">No applications for this vacancy yet.</p>
+    return (
+      <p role="status">
+        {filterQuery ? 'No applications match these filters.' : 'No applications for this vacancy yet.'}
+      </p>
+    )
   }
 
   const reviewApplicants = state.data.filter(applicant => applicant.cv_needs_review)
@@ -441,7 +478,11 @@ function ApplicantListResults({
       </label>
 
       {visibleApplicants.length === 0 ? (
-        <p role="status">No applications need manual CV review for this vacancy.</p>
+        <p role="status">
+          {filterQuery
+            ? 'No applications requiring manual CV review match these filters.'
+            : 'No applications need manual CV review for this vacancy.'}
+        </p>
       ) : (
         <div
           className={rankByMatch ? 'overflow-x-auto focus-visible:outline-2' : 'overflow-x-auto'}
