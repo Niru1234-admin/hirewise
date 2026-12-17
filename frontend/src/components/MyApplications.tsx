@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/base/buttons/button'
 import { CandidateStatusBadge } from './CandidateStatusBadge'
+import WithdrawApplicationAction from './WithdrawApplicationAction'
 
 type ApplicationSummary = {
   application_id: string
@@ -11,7 +12,7 @@ type ApplicationSummary = {
 
 type HistoryState =
   | { kind: 'loading' }
-  | { kind: 'ready'; applications: ApplicationSummary[] }
+  | { kind: 'ready'; applications: ApplicationSummary[]; withdrawalNotice?: { id: string; title: string } }
   | { kind: 'error'; message: string }
 
 const submittedDate = new Intl.DateTimeFormat('en-GB', {
@@ -24,6 +25,7 @@ const applicationStatusLabels = new Map<string, string>([
   ['screening', 'Screening'],
   ['shortlisted', 'Shortlisted'],
   ['rejected', 'Rejected'],
+  ['withdrawn', 'Withdrawn'],
 ])
 
 export default function MyApplications({
@@ -33,6 +35,13 @@ export default function MyApplications({
 }) {
   const [state, setState] = useState<HistoryState>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const pendingWithdrawals = useRef(new Set<string>())
+  const notice = useRef<HTMLParagraphElement>(null)
+  const withdrawalNotice = state.kind === 'ready' ? state.withdrawalNotice : undefined
+
+  useEffect(() => {
+    if (withdrawalNotice) notice.current?.focus()
+  }, [withdrawalNotice])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -41,6 +50,7 @@ export default function MyApplications({
       try {
         const response = await fetch('/api/me/applications', {
           headers: { Authorization: `Bearer ${accessToken}` },
+          cache: 'no-store',
           signal: controller.signal,
         })
 
@@ -72,6 +82,21 @@ export default function MyApplications({
   function retry() {
     setState({ kind: 'loading' })
     setAttempt(previous => previous + 1)
+  }
+
+  function markApplicationWithdrawn(applicationId: string, vacancyTitle: string) {
+    setState(current => {
+      if (current.kind !== 'ready') return current
+      return {
+        kind: 'ready',
+        applications: current.applications.map(application =>
+          application.application_id === applicationId
+            ? { ...application, status: 'withdrawn' }
+            : application,
+        ),
+        withdrawalNotice: { id: applicationId, title: vacancyTitle },
+      }
+    })
   }
 
   if (state.kind === 'loading') {
@@ -111,12 +136,28 @@ export default function MyApplications({
         ? <time dateTime={timestamp ?? undefined}>{submittedDate.format(date)}</time>
         : null,
       status: applicationStatusLabels.get(application.status ?? '') ?? 'Status unavailable',
+      action: (
+        <WithdrawApplicationAction
+          applicationId={application.application_id}
+          vacancyTitle={application.vacancy_title}
+          status={application.status}
+          accessToken={accessToken}
+          pendingWithdrawals={pendingWithdrawals}
+          onWithdrawn={markApplicationWithdrawn}
+          onReload={retry}
+        />
+      ),
     }
   })
   const hasDates = rows.some(row => row.date !== null)
 
   return (
     <div className="candidate-dashboard__applications">
+      <p ref={notice} tabIndex={-1} role="status" className={withdrawalNotice ? 'border-b p-4 text-sm' : 'sr-only'}>
+        {withdrawalNotice && (
+          <span key={withdrawalNotice.id}>Your application for {withdrawalNotice.title} was withdrawn.</span>
+        )}
+      </p>
       <table className="candidate-dashboard__table" aria-labelledby="candidate-view-title">
         <thead>
           <tr>
@@ -130,7 +171,10 @@ export default function MyApplications({
             <tr key={row.id}>
               <th scope="row">{row.title}</th>
               {hasDates && <td className="candidate-dashboard__meta">{row.date ?? '—'}</td>}
-              <td><CandidateStatusBadge>{row.status}</CandidateStatusBadge></td>
+              <td>
+                <CandidateStatusBadge>{row.status}</CandidateStatusBadge>
+                {row.action}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -141,6 +185,7 @@ export default function MyApplications({
             <p className="candidate-dashboard__application-title">{row.title}</p>
             {row.date && <p className="candidate-dashboard__meta">Submitted {row.date}</p>}
             <CandidateStatusBadge>{row.status}</CandidateStatusBadge>
+            {row.action}
           </li>
         ))}
       </ul>

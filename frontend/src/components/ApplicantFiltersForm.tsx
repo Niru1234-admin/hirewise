@@ -5,6 +5,7 @@ const STAGES = [
   ['screening', 'Screening'],
   ['shortlisted', 'Shortlisted'],
   ['rejected', 'Rejected'],
+  ['withdrawn', 'Withdrawn'],
 ] as const
 
 const fieldClass = 'min-w-0 w-full rounded-md border px-2 py-2 text-sm focus-visible:outline-2'
