@@ -24,6 +24,7 @@ from cv_profiles import router as cv_profile_router
 from vacancy_criteria import router as vacancy_criteria_router
 from cv_match_scores import router as cv_match_scores_router
 from cv_match_evidence import router as cv_match_evidence_router
+from cv_match_ranking import router as cv_match_ranking_router
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -36,6 +37,7 @@ app.include_router(cv_profile_router)
 app.include_router(vacancy_criteria_router)
 app.include_router(cv_match_scores_router)
 app.include_router(cv_match_evidence_router)
+app.include_router(cv_match_ranking_router)
 logger = logging.getLogger(__name__)
 
 
