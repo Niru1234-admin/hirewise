@@ -1,4 +1,7 @@
 import logging
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 import psycopg
@@ -14,6 +17,7 @@ from staff import require_recruiter
 from vacancy_criteria import (
     ASSIGNED_VACANCY_SQL,
     CriteriaVersion,
+    SavedSkill,
     approval_response,
     criteria_key,
     read_latest_version,
@@ -42,6 +46,37 @@ INSERT_MATCH_SQL = """
 """
 
 
+MatchKey = tuple[UUID, UUID, UUID, str]
+UnavailableStatus = Literal["profile_unavailable", "no_approved_criteria", "unsupported_criteria"]
+
+
+@dataclass(frozen=True)
+class MatchInputs:
+    cv_revision: UUID
+    profile: dict
+    approval: CriteriaVersion
+    criteria: dict[str, SavedSkill]
+
+    def key(self, application_id: UUID) -> MatchKey:
+        return (application_id, self.cv_revision, self.approval.id, SCORER_VERSION)
+
+    def versions(self) -> dict:
+        return {
+            "cv_revision": self.cv_revision,
+            "criteria_version_id": self.approval.id,
+            "criteria_version": self.approval.version,
+            "scorer_version": SCORER_VERSION,
+        }
+
+
+@contextmanager
+def match_transaction():
+    with db_connection() as connection, connection.transaction():
+        # The profile, draft and approval share one database snapshot.
+        connection.execute("set transaction isolation level repeatable read")
+        yield connection
+
+
 def read_approved_criteria(
     connection, recruiter_id: UUID, vacancy_id: UUID
 ) -> CriteriaVersion | None:
@@ -58,44 +93,50 @@ def read_approved_criteria(
     return approval.approval if approval.status == "approved" else None
 
 
+def read_match_inputs(
+    connection, recruiter_id: UUID, vacancy_id: UUID, application_id: UUID
+) -> MatchInputs | UnavailableStatus:
+    source = read_cv_source(connection, recruiter_id, vacancy_id, application_id)
+    if source is None:
+        raise HTTPException(404, "Application not found.", headers=PRIVATE_HEADERS)
+
+    _, _, status, profile, _, cv_revision, _ = source
+    if status != "parsed" or profile is None or cv_revision is None:
+        return "profile_unavailable"
+
+    approval = read_approved_criteria(connection, recruiter_id, vacancy_id)
+    if approval is None:
+        return "no_approved_criteria"
+
+    criteria = supported_criteria(approval.criteria)
+    if criteria is None:
+        return "unsupported_criteria"
+
+    return MatchInputs(cv_revision, profile, approval, criteria)
+
+
+def read_stored_match(connection, key: MatchKey) -> dict | None:
+    row = connection.execute(READ_MATCH_SQL, key).fetchone()
+    return row[0] if row is not None else None
+
+
 def load_match_score(
     recruiter_id: UUID, vacancy_id: UUID, application_id: UUID, *, calculate: bool
 ) -> dict:
-    with db_connection() as connection, connection.transaction():
-        # Read the applicant, draft and approval as of one point in time.
-        connection.execute("set transaction isolation level repeatable read")
-        source = read_cv_source(connection, recruiter_id, vacancy_id, application_id)
-        if source is None:
-            raise HTTPException(404, "Application not found.", headers=PRIVATE_HEADERS)
+    with match_transaction() as connection:
+        inputs = read_match_inputs(connection, recruiter_id, vacancy_id, application_id)
+        if isinstance(inputs, str):
+            return {"status": inputs}
 
-        _, _, status, profile, _, cv_revision, _ = source
-        if status != "parsed" or profile is None or cv_revision is None:
-            return {"status": "profile_unavailable"}
-
-        approval = read_approved_criteria(connection, recruiter_id, vacancy_id)
-        if approval is None:
-            return {"status": "no_approved_criteria"}
-
-        criteria = supported_criteria(approval.criteria)
-        if criteria is None:
-            return {"status": "unsupported_criteria"}
-
-        versions = {
-            "cv_revision": cv_revision,
-            "criteria_version_id": approval.id,
-            "criteria_version": approval.version,
-            "scorer_version": SCORER_VERSION,
-        }
-        key = (application_id, cv_revision, approval.id, SCORER_VERSION)
-        saved = connection.execute(READ_MATCH_SQL, key).fetchone()
-        if saved is not None:
-            result = saved[0]
-        elif calculate:
-            skills = ExtractedCv.model_validate(profile).skills
-            result = score_cv_skills(skills, criteria)
+        versions = inputs.versions()
+        key = inputs.key(application_id)
+        result = read_stored_match(connection, key)
+        if result is None:
+            if not calculate:
+                return {"status": "not_scored", **versions}
+            skills = ExtractedCv.model_validate(inputs.profile).skills
+            result = score_cv_skills(skills, inputs.criteria)
             connection.execute(INSERT_MATCH_SQL, (*key, Jsonb(result)))
-        else:
-            return {"status": "not_scored", **versions}
 
         return {
             "status": "ready",

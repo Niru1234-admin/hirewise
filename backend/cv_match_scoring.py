@@ -38,17 +38,20 @@ def supported_criteria(criteria: list[SavedSkill]) -> dict[str, SavedSkill] | No
     return by_name or None
 
 
+def recorded_skill_keys(text: str) -> list[str]:
+    # A grouped entry must consist entirely of recognized skill labels.
+    keys = [normalized_text(label) for label in text.split(",")]
+    return keys if all(key in SKILL_CATALOG for key in keys) else []
+
+
 def score_cv_skills(
     skills: list[ExtractedItem], criteria: dict[str, SavedSkill]
 ) -> ScoreResult:
     skill_pages: dict[str, set[int]] = {}
     for skill in skills:
-        keys = [normalized_text(label) for label in skill.text.split(",")]
-        # Accept a comma-separated CV entry when every part is a recognized label.
-        if all(key in SKILL_CATALOG for key in keys):
-            for key in keys:
-                if key in criteria:
-                    skill_pages.setdefault(key, set()).add(skill.page)
+        for key in recorded_skill_keys(skill.text):
+            if key in criteria:
+                skill_pages.setdefault(key, set()).add(skill.page)
 
     evidence: list[SkillEvidence] = []
     matched_weight = 0

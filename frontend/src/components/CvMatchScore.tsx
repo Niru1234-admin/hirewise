@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import CVMatchEvidence, { type MatchEvidenceVersion } from './CVMatchEvidence'
 
 type Method = 'GET' | 'POST'
 
 type MatchResult =
-  | {
+  | (MatchEvidenceVersion & {
       status: 'ready'
-      cv_revision: string
       criteria_version: number
       score: number
       matched_weight: number
       total_weight: number
-    }
+    })
   | { status: 'not_scored'; cv_revision: string }
   | { status: 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
 
@@ -41,6 +41,7 @@ export default function CvMatchScore({
 }) {
   const [state, setState] = useState<ViewState>({ kind: 'pending', method: 'GET' })
   const activeRequest = useRef<AbortController | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   const request = useCallback((method: Method) => {
     activeRequest.current?.abort()
@@ -76,13 +77,16 @@ export default function CvMatchScore({
   }, [request])
 
   function startRequest(method: Method) {
+    heading.current?.focus()
     setState({ kind: 'pending', method })
     void request(method)
   }
 
   return (
     <section className="space-y-2 rounded-md border p-4" aria-labelledby="cv-match-title">
-      <h4 id="cv-match-title" className="font-semibold">CV match score</h4>
+      <h4 id="cv-match-title" ref={heading} tabIndex={-1} className="font-semibold">
+        CV match score
+      </h4>
 
       {state.kind === 'pending' && (
         <p role="status">
@@ -119,6 +123,20 @@ export default function CvMatchScore({
               {' '}Review the CV for skills with missing evidence.
             </p>
             <p className="text-sm">Approved criteria version {state.result.criteria_version}</p>
+            {state.result.cv_revision === revision && (
+              <CVMatchEvidence
+                key={[
+                  path,
+                  state.result.cv_revision,
+                  state.result.criteria_version_id,
+                  state.result.scorer_version,
+                ].join(':')}
+                path={`${path}/evidence`}
+                accessToken={accessToken}
+                match={state.result}
+                onReloadMatch={() => startRequest('GET')}
+              />
+            )}
           </>
         ) : state.result.status === 'not_scored' ? (
           <button
