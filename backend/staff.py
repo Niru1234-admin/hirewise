@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from account import Account, get_my_account
+from applicant_filters import ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, read_applicant_filters
 from cv_uploads import db_connection, read_candidate_cv_pdf
 
 router = APIRouter()
@@ -100,22 +101,25 @@ def list_vacancy_applicants(
     vacancy_id: UUID,
     response: Response,
     recruiter: Account = Depends(require_recruiter),
+    filters: ApplicantFilters = Depends(read_applicant_filters),
 ) -> list[VacancyApplicantListItem]:
+    skill_column = CURRENT_CV_SKILLS_COLUMN if filters.skill else ""
     try:
         with db_connection() as connection:
             rows = connection.execute(
-                """
+                f"""
                 select application.id,
                        application.first_name || ' ' || application.last_name,
                        application.submitted_at,
                        application.status,
-                       coalesce(cv_profile.status = 'needs_review', false)
+                       coalesce(profile.status = 'needs_review', false)
+                       {skill_column}
                 from hirewise.recruiter_vacancy_assignments as assignment
                 left join hirewise.applications as application
                   on application.vacancy_id = assignment.vacancy_id
-                left join hirewise.application_cv_profiles as cv_profile
-                  on cv_profile.application_id = application.id
-                 and cv_profile.upload_id = application.upload_id
+                left join hirewise.application_cv_profiles as profile
+                  on profile.application_id = application.id
+                 and profile.upload_id = application.upload_id
                 where assignment.recruiter_id = %s
                   and assignment.vacancy_id = %s
                 order by application.submitted_at desc, application.id
@@ -132,6 +136,18 @@ def list_vacancy_applicants(
         )
 
     response.headers["Cache-Control"] = "no-store"
+    if filters.name or filters.stage or filters.skill:
+        matching_rows = []
+        for row in rows:
+            application_id, candidate_name, _, status, _, *skill_data = row
+            if application_id is None:
+                continue
+            cv_skills = skill_data[0] if skill_data else None
+            if filters.matches(candidate_name, status, cv_skills):
+                # Keep the five columns consumed by the existing response mapper.
+                matching_rows.append(row[:5])
+        rows = matching_rows
+
     return [
         VacancyApplicantListItem(
             application_id=application_id,

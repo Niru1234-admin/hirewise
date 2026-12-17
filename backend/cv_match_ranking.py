@@ -6,6 +6,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from account import Account
+from applicant_filters import ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, read_applicant_filters
 from cv_match_scores import match_transaction, read_approved_criteria
 from cv_match_scoring import SCORER_VERSION, supported_criteria
 from cv_profiles import PRIVATE_HEADERS
@@ -14,7 +15,7 @@ from staff import VacancyApplicantListItem, require_recruiter
 router = APIRouter(prefix="/api/staff/recruiter/vacancies/{vacancy_id}")
 logger = logging.getLogger(__name__)
 
-READ_RANKED_APPLICANTS_SQL = """
+RANKED_APPLICANTS_SQL_TEMPLATE = """
     select application.id,
            application.first_name || ' ' || application.last_name,
            application.submitted_at,
@@ -28,6 +29,7 @@ READ_RANKED_APPLICANTS_SQL = """
            ) is true as profile_ready,
            score.application_id is not null as has_score,
            score.result -> 'score' as score_percent
+           {skill_column}
     from hirewise.applications as application
     left join hirewise.cv_uploads as upload on upload.id = application.upload_id
     left join hirewise.application_cv_profiles as profile
@@ -41,6 +43,10 @@ READ_RANKED_APPLICANTS_SQL = """
     where application.vacancy_id = %s
     order by application.submitted_at desc, application.id
 """
+READ_RANKED_APPLICANTS_SQL = RANKED_APPLICANTS_SQL_TEMPLATE.format(skill_column="")
+READ_RANKED_APPLICANTS_WITH_SKILLS_SQL = RANKED_APPLICANTS_SQL_TEMPLATE.format(
+    skill_column=CURRENT_CV_SKILLS_COLUMN
+)
 
 MatchStatus = Literal[
     "ready",
@@ -59,7 +65,11 @@ class RankedApplicant(VacancyApplicantListItem):
     criteria_version: int | None = None
 
 
-def load_ranked_applicants(recruiter_id: UUID, vacancy_id: UUID) -> list[RankedApplicant]:
+def load_ranked_applicants(
+    recruiter_id: UUID,
+    vacancy_id: UUID,
+    filters: ApplicantFilters = ApplicantFilters(),
+) -> list[RankedApplicant]:
     with match_transaction() as connection:
         # This checks vacancy assignment even when the vacancy has no applications.
         approval = read_approved_criteria(connection, recruiter_id, vacancy_id)
@@ -70,13 +80,19 @@ def load_ranked_applicants(recruiter_id: UUID, vacancy_id: UUID) -> list[RankedA
             blocked = "unsupported_criteria"
 
         usable_approval = approval if blocked is None else None
+        query = READ_RANKED_APPLICANTS_WITH_SKILLS_SQL if filters.skill else READ_RANKED_APPLICANTS_SQL
         rows = connection.execute(
-            READ_RANKED_APPLICANTS_SQL,
+            query,
             (usable_approval.id if usable_approval else None, SCORER_VERSION, vacancy_id),
         ).fetchall()
 
     applicants = []
-    for application_id, name, submitted_at, stage, needs_review, profile_ready, has_score, score in rows:
+    visible_ids = set()
+    for application_id, name, submitted_at, stage, needs_review, profile_ready, has_score, score, *skill_data in rows:
+        cv_skills = skill_data[0] if skill_data else None
+        if filters.matches(name, stage, cv_skills):
+            visible_ids.add(application_id)
+
         if not profile_ready:
             match_status = "profile_unavailable"
         elif blocked is not None:
@@ -110,7 +126,8 @@ def load_ranked_applicants(recruiter_id: UUID, vacancy_id: UUID) -> list[RankedA
             rank = position
             previous_score = applicant.match_score
         applicant.match_rank = rank
-    return applicants
+    # Show the vacancy-wide rank even when the filters hide higher-scoring rows.
+    return [applicant for applicant in applicants if applicant.application_id in visible_ids]
 
 
 @router.get("/ranked-applicants", response_model=list[RankedApplicant])
@@ -118,10 +135,11 @@ def list_ranked_applicants(
     vacancy_id: UUID,
     response: Response,
     recruiter: Account = Depends(require_recruiter),
+    filters: ApplicantFilters = Depends(read_applicant_filters),
 ) -> list[RankedApplicant]:
     response.headers.update(PRIVATE_HEADERS)
     try:
-        return load_ranked_applicants(recruiter.id, vacancy_id)
+        return load_ranked_applicants(recruiter.id, vacancy_id, filters)
     except (psycopg.Error, KeyError, ValueError) as error:
         logger.warning("Applicant ranking unavailable (%s)", type(error).__name__)
         raise HTTPException(
