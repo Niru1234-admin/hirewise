@@ -337,6 +337,15 @@ export default function CandidateAccess({
               hideRequiredIndicator
             />
 
+            {!registering && (
+              <a
+                className="justify-self-start text-sm font-semibold text-brand-secondary underline underline-offset-4 hover:text-brand-secondary_hover"
+                href="/candidate/reset-password"
+              >
+                Forgot your password?
+              </a>
+            )}
+
             <Button type="submit" size="xl" className="candidate-auth__submit" isDisabled={busy}>
               {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}
             </Button>
