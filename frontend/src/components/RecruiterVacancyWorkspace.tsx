@@ -15,8 +15,12 @@ type Vacancy = {
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; rows: Vacancy[] }
+  | { kind: 'ready'; rows: Vacancy[]; loadedAt: number }
 type Editor = { kind: 'new' } | { kind: 'edit'; vacancy: Vacancy }
+type LifecycleAction = { kind: 'publish' | 'close'; vacancy: Vacancy }
+
+const expiredDraftMessage = 'Edit the draft and choose a future application deadline before publishing.'
+const uncertainActionMessage = 'Could not confirm the change. Check the refreshed vacancy status before retrying.'
 
 const deadlineFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo', dateStyle: 'medium', timeStyle: 'short',
@@ -32,7 +36,10 @@ function localDeadline(value: string) {
   return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`
 }
 
-async function responseError(response: Response) {
+async function responseError(
+  response: Response,
+  conflictMessage = 'This vacancy changed. Cancel and refresh before editing again.',
+) {
   if (response.status === 401 || response.status === 403) {
     return 'You do not have permission to manage vacancies. Sign in as a recruiter.'
   }
@@ -40,7 +47,7 @@ async function responseError(response: Response) {
   if (response.status === 409 || response.status === 422) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null
     if (typeof body?.detail === 'string') return body.detail
-    if (response.status === 409) return 'This vacancy changed. Cancel and refresh before editing again.'
+    if (response.status === 409) return conflictMessage
     return 'Check the title, description and future application deadline.'
   }
   return 'Could not load or save vacancies. Try again.'
@@ -52,6 +59,7 @@ function RecruiterVacancies({
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [refresh, setRefresh] = useState(0)
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [action, setAction] = useState<LifecycleAction | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -71,7 +79,7 @@ function RecruiterVacancies({
           return
         }
         const rows = await response.json() as Vacancy[]
-        if (!controller.signal.aborted) setState({ kind: 'ready', rows })
+        if (!controller.signal.aborted) setState({ kind: 'ready', rows, loadedAt: Date.now() })
       } catch {
         if (!controller.signal.aborted) {
           setState({ kind: 'error', message: 'Could not load vacancies. Try again.' })
@@ -88,6 +96,7 @@ function RecruiterVacancies({
   }
 
   function start(next: Editor) {
+    if (pending.current || action) return
     setNotice('')
     setError('')
     setEditor(next)
@@ -155,18 +164,75 @@ function RecruiterVacancies({
     }
   }
 
+  function chooseAction(kind: LifecycleAction['kind'], vacancy: Vacancy) {
+    if (pending.current || editor || action) return
+    setNotice('')
+    setError('')
+    if (kind === 'publish' && Date.parse(vacancy.closes_at) <= Date.now()) {
+      setError(expiredDraftMessage)
+      return
+    }
+    setAction({ kind, vacancy })
+  }
+
+  async function confirmAction() {
+    if (!action || pending.current) return
+    const { kind, vacancy } = action
+    // The deadline may have passed while the confirmation was open.
+    if (kind === 'publish' && Date.parse(vacancy.closes_at) <= Date.now()) {
+      setAction(null)
+      setError(expiredDraftMessage)
+      return
+    }
+
+    pending.current = true
+    setBusy(true)
+    onBusyChange(true)
+    try {
+      const response = await fetch(`${endpoint}/${encodeURIComponent(vacancy.id)}/${kind}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          expected: { title: vacancy.title, description: vacancy.description, closes_at: vacancy.closes_at },
+        }),
+        cache: 'no-store',
+      })
+      if (response.status >= 500) {
+        setError(uncertainActionMessage)
+      } else if (!response.ok) {
+        setError(await responseError(response, 'This vacancy changed. Check the refreshed vacancy before trying again.'))
+      } else {
+        const saved = await response.json() as Vacancy
+        setNotice(kind === 'publish' ? `Published vacancy: ${saved.title}.` : `Closed vacancy: ${saved.title}.`)
+      }
+    } catch {
+      setError(uncertainActionMessage)
+    } finally {
+      setAction(null)
+      reload()
+      pending.current = false
+      setBusy(false)
+      onBusyChange(false)
+    }
+  }
+
   const original = editor?.kind === 'edit' ? editor.vacancy : null
 
   return (
     <section className="min-w-0 space-y-4" aria-labelledby="vacancy-management-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="vacancy-management-heading" className="text-lg font-semibold">Manage vacancies</h2>
-        <button type="button" className={buttonClass} disabled={busy || editor !== null || state.kind !== 'ready'}
+        <button type="button" className={buttonClass}
+          disabled={busy || editor !== null || action !== null || state.kind !== 'ready'}
           onClick={() => start({ kind: 'new' })}>
           Create vacancy
         </button>
       </div>
       {notice && <p role="status">{notice}</p>}
+      {!editor && error && <p role="alert" className="text-red-700">{error}</p>}
       {editor ? (
         <form key={original?.id ?? 'new'} className="space-y-3 rounded-md border p-4" noValidate onSubmit={save}>
           <h3 className="font-semibold">{original ? 'Edit draft vacancy' : 'Create draft vacancy'}</h3>
@@ -208,7 +274,11 @@ function RecruiterVacancies({
         </div>
       ) : (
         <div className="space-y-2">
-          <button type="button" className={buttonClass} onClick={reload}>Refresh vacancies</button>
+          <button type="button" className={buttonClass} disabled={busy || action !== null} onClick={() => {
+            setError('')
+            setNotice('')
+            reload()
+          }}>Refresh vacancies</button>
           {state.rows.length === 0 ? <p role="status">No vacancies assigned yet.</p> : (
             <ul className="space-y-2">
               {state.rows.map(vacancy => (
@@ -222,9 +292,35 @@ function RecruiterVacancies({
                     <summary>Job description</summary>
                     <p className="whitespace-pre-wrap break-words mt-2">{vacancy.description}</p>
                   </details>
+                  {vacancy.status !== 'closed' && Date.parse(vacancy.closes_at) <= state.loadedAt && (
+                    <p className="text-sm">Deadline passed. Applications are unavailable.</p>
+                  )}
                   {vacancy.status === 'draft' && (
-                    <button type="button" className={buttonClass}
-                      onClick={() => start({ kind: 'edit', vacancy })}>Edit draft</button>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className={buttonClass} disabled={busy || action !== null}
+                        onClick={() => start({ kind: 'edit', vacancy })}>Edit draft</button>
+                      <button type="button" className={buttonClass} disabled={busy || action !== null}
+                        onClick={() => chooseAction('publish', vacancy)}>Publish vacancy</button>
+                    </div>
+                  )}
+                  {vacancy.status === 'published' && (
+                    <button type="button" className={buttonClass} disabled={busy || action !== null}
+                      onClick={() => chooseAction('close', vacancy)}>Close vacancy</button>
+                  )}
+                  {action?.vacancy.id === vacancy.id && (
+                    <div role="group" aria-label={action.kind === 'publish' ? 'Confirm publication' : 'Confirm closure'}
+                      className="space-y-2 rounded-md border p-3">
+                      <p>{action.kind === 'publish'
+                        ? 'Publish this vacancy? Candidates can apply while it is open and before the deadline.'
+                        : 'Close this vacancy? New applications will stop. Existing applications are retained.'}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className={buttonClass} disabled={busy} onClick={() => void confirmAction()}>
+                          {busy ? 'Saving…' : action.kind === 'publish' ? 'Confirm publish' : 'Confirm close'}
+                        </button>
+                        <button type="button" className={buttonClass} disabled={busy}
+                          onClick={() => setAction(null)}>Cancel</button>
+                      </div>
+                    </div>
                   )}
                 </li>
               ))}
