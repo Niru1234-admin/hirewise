@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
-import RecruiterApplicants from './RecruiterApplicants'
+import RecruiterVacancyWorkspace from './RecruiterVacancyWorkspace'
 import './staff-auth.css'
 
 type StaffState = 'checking' | 'signed-out' | 'allowed' | 'denied' | 'error'
@@ -142,7 +142,7 @@ export default function StaffAccess({ workspace }: { workspace: boolean }) {
           <p className="staff-auth__intro">Signed in as <strong>{session?.user.email}</strong></p>
         )}
         {workspace && state === 'allowed' && session && (
-          <RecruiterApplicants
+          <RecruiterVacancyWorkspace
             key={session.user.id}
             accessToken={session.access_token}
           />
