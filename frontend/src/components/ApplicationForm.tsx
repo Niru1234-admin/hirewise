@@ -5,6 +5,7 @@ type ApplicationFormProps = {
   vacancyId: string
   vacancyTitle: string
   accessToken: string
+  onVacancyUnavailable?: () => void
 }
 
 type SubmissionState =
@@ -120,6 +121,7 @@ export default function ApplicationForm({
   vacancyId,
   vacancyTitle,
   accessToken,
+  onVacancyUnavailable,
 }: ApplicationFormProps) {
   const [uploadId, setUploadId] = useState<string | null>(null)
   const [file, setFile] = useState<File | null>(null)
@@ -176,6 +178,11 @@ export default function ApplicationForm({
         const upload = await uploadCv(`${vacancyUrl}/cv-uploads`, accessToken, file)
         if (upload.kind !== 'uploaded') {
           setSubmission(upload)
+
+          if (upload.kind === 'closed') {
+            onVacancyUnavailable?.()
+          }
+
           return
         }
         currentUploadId = upload.uploadId
@@ -214,6 +221,7 @@ export default function ApplicationForm({
 
         if (code === 'vacancy_closed' || code === 'vacancy_not_found') {
           setSubmission({ kind: 'closed', message })
+          onVacancyUnavailable?.()
           return
         }
 
