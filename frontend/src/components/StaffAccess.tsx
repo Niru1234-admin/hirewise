@@ -4,6 +4,7 @@ import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
 import RecruiterVacancyWorkspace from './RecruiterVacancyWorkspace'
+import { StaffSignInLinks } from './StaffRoleAccess'
 import './staff-auth.css'
 
 type StaffState = 'checking' | 'signed-out' | 'allowed' | 'denied' | 'error'
@@ -263,6 +264,7 @@ export default function StaffAccess({ workspace }: { workspace: boolean }) {
         </form>
 
         {message && <p className="staff-auth__message" role="alert">{message}</p>}
+        <StaffSignInLinks />
       </section>
     </StaffShell>
   )
