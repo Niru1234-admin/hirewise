@@ -134,6 +134,7 @@ export default function VacancyDetail({
                     vacancyId={state.vacancy.id}
                     vacancyTitle={state.vacancy.title}
                     accessToken={accessToken}
+                    onVacancyUnavailable={retry}
                 />
             )}
 
