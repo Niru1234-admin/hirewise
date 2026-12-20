@@ -1,0 +1,429 @@
+@font-face {
+  font-family: 'HireWise Inter';
+  src: url('../assets/InterVariable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.candidate-sign-in {
+  --candidate-auth-heading: #101010;
+  --candidate-auth-secondary: #444b58;
+  --candidate-auth-brand: #ce0026;
+  --sign-in-background: #fafafa;
+  --sign-in-field: #fafafa;
+  --sign-in-border: #8f9197;
+  --sign-in-link: #cf0026;
+  --sign-in-mark: #ce0026;
+  --sign-in-eye: url('../assets/hirewise-password-eye-light.svg');
+  --sign-in-input-height: 56px;
+
+  font-family: 'HireWise Inter', 'Inter', 'Segoe UI', sans-serif;
+  font-optical-sizing: none;
+  background: var(--sign-in-background);
+  padding: 24px;
+  color-scheme: only light;
+}
+
+.candidate-sign-in .candidate-auth__layout {
+  grid-template-columns: minmax(0, 611fr) minmax(0, 757fr);
+  grid-template-rows: auto 1fr;
+  gap: 0 24px;
+  width: min(100%, 1680px);
+  margin-inline: auto;
+  padding: 0;
+}
+
+.candidate-sign-in :is(.candidate-auth__content, .candidate-sign-in__legal) {
+  grid-column: 1;
+  justify-self: center;
+  width: min(448px, calc(100% - 49px));
+  margin-inline-start: 49px;
+}
+
+.candidate-sign-in .candidate-auth__content {
+  grid-row: 1;
+  align-self: start;
+  padding: max(88px, calc(50dvh - 362px)) 0 0;
+}
+
+.candidate-sign-in__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  margin-bottom: 32px;
+}
+
+.candidate-sign-in__logo {
+  width: 48px;
+  height: 48px;
+  background: var(--sign-in-mark);
+  mask: url('../assets/hirewise-h-desktop.png') center / contain no-repeat;
+}
+
+.candidate-sign-in .candidate-auth__content h1 {
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 56px;
+  letter-spacing: normal;
+}
+
+.candidate-sign-in .candidate-auth__intro {
+  margin: 8px 0 0;
+  font-size: 20px;
+  line-height: 28px;
+  letter-spacing: -0.06px;
+}
+
+.candidate-sign-in .candidate-auth__form {
+  gap: 0;
+  margin-top: 44px;
+}
+
+.candidate-sign-in [data-input-wrapper] {
+  gap: 4px;
+}
+
+.candidate-sign-in [data-input-wrapper] + [data-input-wrapper] {
+  margin-top: 28px;
+}
+
+.candidate-sign-in [data-label] {
+  min-height: 24px;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.candidate-sign-in .candidate-sign-in__input {
+  height: var(--sign-in-input-height);
+  border: 1px solid var(--sign-in-border);
+  border-radius: 10px;
+  background: var(--sign-in-field);
+  box-shadow: none;
+}
+
+.candidate-sign-in .candidate-sign-in__input:focus-within {
+  border-color: var(--sign-in-link);
+  box-shadow: 0 0 0 1px var(--sign-in-link);
+}
+
+.candidate-sign-in .candidate-sign-in__input[data-invalid] {
+  border-color: var(--sign-in-link);
+}
+
+.candidate-sign-in .candidate-sign-in__input input {
+  height: 100%;
+  padding: 0 15px;
+  font-size: 18px;
+  line-height: 26px;
+}
+
+.candidate-sign-in .candidate-sign-in__input input[aria-invalid='true'] {
+  padding-inline-end: 48px;
+}
+
+.candidate-sign-in .candidate-sign-in__input .candidate-auth__password-input {
+  padding-inline-end: 55px;
+}
+
+.candidate-sign-in .candidate-auth__password button {
+  inset-inline-end: 7px;
+  top: 5px;
+  width: 44px;
+  height: 44px;
+}
+
+.candidate-sign-in .candidate-auth__password button svg {
+  width: 24px;
+  height: 24px;
+}
+
+.candidate-sign-in .candidate-auth__password:has(input[type='password']) button svg {
+  display: none;
+}
+
+.candidate-sign-in .candidate-auth__password:has(input[type='password']) button::before {
+  content: '';
+  width: 24px;
+  height: 24px;
+  background: var(--sign-in-eye) center no-repeat;
+}
+
+.candidate-sign-in .candidate-auth__password input::-ms-reveal {
+  display: none;
+}
+
+.candidate-sign-in__recovery {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin-top: 18px;
+  border-radius: 8px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 24px;
+  text-align: center;
+  text-underline-offset: 1px;
+}
+
+.candidate-sign-in .candidate-auth__submit {
+  height: 60px;
+  margin-top: 30px;
+  border-radius: 10px;
+  box-shadow: none;
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.candidate-sign-in .candidate-auth__submit::before {
+  content: none;
+}
+
+.candidate-sign-in .candidate-auth__submit [data-text] {
+  translate: 0 1px;
+}
+
+.candidate-sign-in .candidate-auth__switch {
+  align-items: center;
+  color: var(--candidate-auth-heading);
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.candidate-sign-in .candidate-auth__switch button {
+  justify-content: center;
+  width: 170px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--sign-in-link);
+  font-size: inherit;
+  font-weight: 500;
+  line-height: inherit;
+}
+
+.candidate-sign-in__visual {
+  position: relative;
+  grid-area: 1 / 2 / 3 / 3;
+  min-height: 420px;
+}
+
+.candidate-sign-in__glass {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 38px;
+  background: #510010;
+  /* Keep the cutout anchored to the fixed-size careers button as the panel resizes. */
+  clip-path: shape(
+    from 38px 0,
+    hline to calc(100% - 38px),
+    curve to 100% 38px with calc(100% - 17px) 0 / 100% 17px,
+    vline to calc(100% - 118px),
+    curve to calc(100% - 38px) calc(100% - 80px)
+      with 100% calc(100% - 97px) / calc(100% - 17px) calc(100% - 80px),
+    hline to calc(100% - 252px),
+    curve to calc(100% - 283px) calc(100% - 65px)
+      with calc(100% - 264px) calc(100% - 80px) / calc(100% - 275px) calc(100% - 75px),
+    line to calc(100% - 325px) calc(100% - 13px),
+    curve to calc(100% - 357px) 100%
+      with calc(100% - 333px) calc(100% - 3px) / calc(100% - 344px) 100%,
+    hline to 38px,
+    curve to 0 calc(100% - 38px) with 17px 100% / 0 calc(100% - 17px),
+    vline to 38px,
+    curve to 38px 0 with 0 17px / 17px 0,
+    close
+  );
+}
+
+.candidate-sign-in__glass :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.candidate-sign-in__desktop-careers,
+.candidate-sign-in__mobile-careers {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.candidate-sign-in__desktop-careers {
+  position: absolute;
+  bottom: 12px;
+  inset-inline-end: 25px;
+  width: 232px;
+  border-radius: 22px;
+  background: var(--sign-in-background);
+  font-size: 16px;
+  line-height: 22px;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.candidate-sign-in__mobile-careers {
+  display: none;
+}
+
+.candidate-sign-in__legal {
+  grid-row: 2;
+  align-self: start;
+  display: block;
+  align-content: start;
+  min-height: 30px;
+  margin-block: 68px 20px;
+  font-size: 14px;
+  line-height: 21px;
+  letter-spacing: -0.06px;
+}
+
+.candidate-sign-in__legal span,
+.candidate-sign-in [slot='errorMessage'] {
+  color: var(--sign-in-link);
+}
+
+@media (width > 60rem) and (height < 900px) {
+  .candidate-sign-in {
+    padding-block: clamp(16px, calc(5dvh - 21px), 24px);
+  }
+
+  .candidate-sign-in .candidate-auth__content {
+    padding-block-start: clamp(26px, calc(40dvh - 272px), 88px);
+  }
+
+  .candidate-sign-in__header {
+    margin-bottom: clamp(20px, calc(8dvh - 40px), 32px);
+  }
+
+  .candidate-sign-in .candidate-auth__form {
+    margin-top: clamp(26px, calc(12dvh - 64px), 44px);
+  }
+
+  .candidate-sign-in [data-input-wrapper] + [data-input-wrapper] {
+    margin-top: clamp(16px, calc(8dvh - 44px), 28px);
+  }
+
+  .candidate-sign-in__recovery {
+    margin-top: clamp(10px, calc(5dvh - 27px), 18px);
+  }
+
+  .candidate-sign-in .candidate-auth__submit {
+    margin-top: clamp(18px, calc(8dvh - 42px), 30px);
+  }
+
+  .candidate-sign-in .candidate-auth__switch {
+    margin-top: clamp(12px, calc(8dvh - 48px), 24px);
+  }
+
+  .candidate-sign-in__legal {
+    margin-block-start: clamp(24px, calc(40dvh - 292px), 68px);
+  }
+}
+
+@media (max-width: 60rem) {
+  .candidate-sign-in {
+    --sign-in-input-height: 52px;
+  }
+
+  .candidate-sign-in .candidate-auth__layout {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .candidate-sign-in :is(.candidate-auth__content, .candidate-sign-in__legal, .candidate-sign-in__visual) {
+    width: min(448px, 100%);
+    margin-inline: 0;
+    align-self: center;
+  }
+
+  .candidate-sign-in .candidate-auth__content {
+    padding-top: 0;
+  }
+
+  .candidate-sign-in__logo {
+    width: 36px;
+    height: 36px;
+    mask-image: url('../assets/hirewise-h-mobile.png');
+  }
+
+  .candidate-sign-in__mobile-careers {
+    display: grid;
+    width: 100px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .candidate-sign-in .candidate-auth__content h1 {
+    font-size: 36px;
+    line-height: 46px;
+  }
+
+  .candidate-sign-in .candidate-auth__intro,
+  .candidate-sign-in .candidate-auth__switch {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .candidate-sign-in .candidate-auth__form {
+    margin-top: 22px;
+  }
+
+  .candidate-sign-in [data-input-wrapper] + [data-input-wrapper] {
+    margin-top: 12px;
+  }
+
+  .candidate-sign-in [data-label] {
+    font-size: 15px;
+  }
+
+  .candidate-sign-in .candidate-sign-in__input input {
+    font-size: 16px;
+  }
+
+  .candidate-sign-in__recovery {
+    margin-top: 8px;
+    font-size: 16px;
+  }
+
+  .candidate-sign-in .candidate-auth__submit {
+    height: 56px;
+    margin-top: 20px;
+  }
+
+  .candidate-sign-in .candidate-auth__switch {
+    margin-top: 8px;
+  }
+
+  .candidate-sign-in .candidate-auth__switch button {
+    width: 150px;
+  }
+
+  .candidate-sign-in__visual {
+    min-height: 152px;
+    margin-top: 32px;
+  }
+
+  .candidate-sign-in__glass {
+    border-radius: 22px;
+    clip-path: none;
+  }
+
+  .candidate-sign-in__desktop-careers {
+    display: none;
+  }
+
+  .candidate-sign-in__legal {
+    align-content: center;
+    min-height: 52px;
+    margin-block: 24px 0;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+  }
+}

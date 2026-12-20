@@ -8,6 +8,7 @@ import VacancyDetail from './VacancyDetail'
 import VacancyList from './VacancyList'
 import MyApplications from './MyApplications'
 import './candidate-auth.css'
+import './candidate-sign-in.css'
 import './candidate-dashboard.css'
 
 function CandidateDashboard({
@@ -184,6 +185,66 @@ function validatePassword(value: string) {
   return value ? '' : 'Enter your password.'
 }
 
+const careersUrl = 'https://surge.global/'
+const signInPoster = '/media/hirewise-login-poster.webp'
+const reducedMotionQuery = '(prefers-reduced-motion: reduce)'
+
+function CandidateSignInVisual() {
+  const [reducedMotion, setReducedMotion] = useState(
+    () => window.matchMedia(reducedMotionQuery).matches,
+  )
+  const [playbackFailed, setPlaybackFailed] = useState(false)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const showVideo = !reducedMotion && !playbackFailed
+
+  useEffect(() => {
+    const preference = window.matchMedia(reducedMotionQuery)
+    const update = () => setReducedMotion(preference.matches)
+
+    update()
+    preference.addEventListener('change', update)
+    return () => preference.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!showVideo || !video) return
+
+    // Reflect the default mute state before requesting playback.
+    video.defaultMuted = true
+    let active = true
+    void video.play().catch(() => {
+      if (active) setPlaybackFailed(true)
+    })
+    return () => { active = false }
+  }, [showVideo])
+
+  return (
+    <div className="candidate-sign-in__visual">
+      <div className="candidate-sign-in__glass" aria-hidden="true">
+        {showVideo ? (
+          <video
+            ref={videoRef}
+            src="/media/hirewise-login.mp4"
+            poster={signInPoster}
+            preload="auto"
+            autoPlay
+            loop
+            muted
+            playsInline
+            onError={() => setPlaybackFailed(true)}
+          />
+        ) : (
+          <img src={signInPoster} alt="" />
+        )}
+      </div>
+      <a className="candidate-sign-in__desktop-careers" href={careersUrl}>
+        Back to Surge Global ↗
+      </a>
+    </div>
+  )
+}
+
 export default function CandidateAccess({
   vacancyId,
 }: {
@@ -273,28 +334,38 @@ export default function CandidateAccess({
   }
 
   return (
-    <div className="candidate-auth">
-      <header className="candidate-auth__header">
-        <div className="candidate-auth__brand">
-          <span className="candidate-auth__mark" aria-hidden="true">H</span>
-          <div>
-            <strong>HireWise</strong>
-            <span>Surge Global careers</span>
+    <div className={registering ? 'candidate-auth' : 'candidate-auth candidate-sign-in'}>
+      {registering && (
+        <header className="candidate-auth__header">
+          <div className="candidate-auth__brand">
+            <span className="candidate-auth__mark" aria-hidden="true">H</span>
+            <div>
+              <strong>HireWise</strong>
+              <span>Surge Global careers</span>
+            </div>
           </div>
-        </div>
 
-        <a className="candidate-auth__back" href="https://surge.global/">
-          <ArrowLeft aria-hidden="true" width={16} height={16} />
-          Back to Surge Global
-        </a>
-      </header>
+          <a className="candidate-auth__back" href={careersUrl}>
+            <ArrowLeft aria-hidden="true" width={16} height={16} />
+            Back to Surge Global
+          </a>
+        </header>
+      )}
 
       <main className="candidate-auth__layout">
         <section className="candidate-auth__content" aria-labelledby="candidate-auth-title">
+          {!registering && (
+            <div className="candidate-sign-in__header">
+              <span className="candidate-sign-in__logo" role="img" aria-label="HireWise" />
+              <a className="candidate-sign-in__mobile-careers" href={careersUrl} aria-label="Back to Surge Global careers">
+                ←&nbsp; Careers
+              </a>
+            </div>
+          )}
           <h1 id="candidate-auth-title">
-            {registering ? 'Create a candidate account' : 'Sign in to HireWise'}
+            {registering ? 'Create a candidate account' : 'Welcome'}
           </h1>
-          {!registering && <p className="candidate-auth__intro">Use the email address you registered with.</p>}
+          {!registering && <p className="candidate-auth__intro">Sign in to your HireWise account.</p>}
 
           <form className="candidate-auth__form" noValidate onSubmit={handleSubmit}>
             <Input
@@ -305,6 +376,7 @@ export default function CandidateAccess({
               autoComplete="email"
               placeholder="you@example.com"
               size="lg"
+              wrapperClassName={registering ? undefined : 'candidate-sign-in__input'}
               isRequired
               validationBehavior="aria"
               isInvalid={Boolean(emailError)}
@@ -325,7 +397,7 @@ export default function CandidateAccess({
               autoComplete={registering ? 'new-password' : 'current-password'}
               placeholder="Enter your password"
               size="lg"
-              wrapperClassName="candidate-auth__password"
+              wrapperClassName={registering ? 'candidate-auth__password' : 'candidate-auth__password candidate-sign-in__input'}
               inputClassName="candidate-auth__password-input"
               isRequired
               validationBehavior="aria"
@@ -339,7 +411,7 @@ export default function CandidateAccess({
 
             {!registering && (
               <a
-                className="justify-self-start text-sm font-semibold text-brand-secondary underline underline-offset-4 hover:text-brand-secondary_hover"
+                className="candidate-sign-in__recovery"
                 href="/candidate/reset-password"
               >
                 Forgot your password?
@@ -372,9 +444,16 @@ export default function CandidateAccess({
           </div>
         </section>
 
-        <div className="candidate-auth__visual" aria-hidden="true">
-          {/* Add the Blender animation here. */}
-        </div>
+        {registering ? (
+          <div className="candidate-auth__visual" aria-hidden="true" />
+        ) : (
+          <>
+            <CandidateSignInVisual />
+            <p className="candidate-sign-in__legal">
+              By signing in, you agree to our <span>Terms of Service</span> and <span>Privacy Policy</span>.
+            </p>
+          </>
+        )}
       </main>
     </div>
   )
