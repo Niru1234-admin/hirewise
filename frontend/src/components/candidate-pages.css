@@ -1,0 +1,629 @@
+﻿.candidate-dashboard__nav-item:has(.candidate-dashboard__divider) {
+  display: grid;
+  gap: 4px;
+}
+
+.candidate-dashboard__account {
+  text-decoration: none;
+}
+
+.candidate-dashboard__icon--calendar { --dashboard-icon: url('../assets/hirewise-portal-calendar.svg'); }
+.candidate-dashboard__icon--upload { --dashboard-icon: url('../assets/hirewise-portal-upload.svg'); }
+.candidate-dashboard__icon--check { --dashboard-icon: url('../assets/hirewise-portal-check.svg'); }
+.candidate-dashboard__icon--chevron { --dashboard-icon: url('../assets/hirewise-portal-chevron.svg'); }
+
+.candidate-dashboard__line-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.candidate-page {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  color: var(--dashboard-ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.candidate-page :is(p, h2) {
+  margin: 0;
+}
+
+.candidate-dashboard .candidate-page__heading h1 {
+  margin: 0;
+}
+
+.candidate-page h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+}
+
+.candidate-page p {
+  color: var(--dashboard-body);
+}
+
+.candidate-page__heading p {
+  margin-top: 4px;
+}
+
+.candidate-page__panel,
+.candidate-page__application-table {
+  min-width: 0;
+  border: 1px solid var(--dashboard-divider);
+  border-radius: 16px;
+  background: var(--dashboard-surface);
+  box-shadow: 0 2px 6px #1118270d;
+}
+
+.candidate-page__panel {
+  padding: 24px;
+}
+
+.candidate-page__side {
+  padding: 20px;
+}
+
+.candidate-page__feedback,
+.candidate-page__empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.candidate-page__feedback p,
+.candidate-page .candidate-page__error {
+  color: var(--dashboard-accent);
+}
+
+.candidate-page__empty {
+  justify-items: center;
+  padding-block: 32px;
+  text-align: center;
+}
+
+.candidate-page__narrow {
+  width: min(100%, 680px);
+}
+
+.candidate-page__stack {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+}
+
+.candidate-page__actions,
+.candidate-page__icon-text,
+.candidate-page__section-heading,
+.candidate-page__list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.candidate-page__actions,
+.candidate-page__section-heading,
+.candidate-page__list-toolbar {
+  flex-wrap: wrap;
+}
+
+.candidate-page__section-heading,
+.candidate-page__list-toolbar {
+  justify-content: space-between;
+}
+
+.candidate-page__list-toolbar p,
+.candidate-page .candidate-page__count {
+  color: var(--dashboard-muted);
+}
+
+.candidate-page__count {
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.candidate-page__button,
+.candidate-page__text-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+.candidate-page__button {
+  padding: 8px 16px;
+  border: 1px solid var(--dashboard-input);
+  background: var(--dashboard-surface);
+  color: var(--dashboard-ink);
+  text-align: center;
+}
+
+.candidate-page__button--primary {
+  border-color: var(--dashboard-brand);
+  background: var(--dashboard-brand);
+  color: white;
+}
+
+.candidate-page :is(.candidate-page__button, .candidate-page__text-link):hover {
+  text-decoration: underline;
+}
+
+.candidate-page__button:disabled,
+.candidate-page__button[aria-disabled='true'] {
+  cursor: not-allowed;
+  border-color: var(--dashboard-divider);
+  background: var(--dashboard-neutral);
+  color: var(--dashboard-muted);
+  text-decoration: none;
+}
+
+.candidate-page__text-link {
+  border: 0;
+  background: none;
+  color: var(--dashboard-accent);
+}
+
+.candidate-page__back,
+.candidate-page__side > .candidate-page__text-link {
+  justify-self: start;
+}
+
+.candidate-page .candidate-page__mobile-apply {
+  display: none;
+}
+
+.candidate-page__list-toolbar input {
+  width: min(100%, 280px);
+}
+
+.candidate-page label,
+.candidate-page__upload {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.candidate-page__field {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--dashboard-input);
+  border-radius: 8px;
+  background: var(--dashboard-surface);
+  color: var(--dashboard-ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.candidate-dashboard .candidate-page__field:focus-visible {
+  outline: 2px solid var(--dashboard-accent);
+  outline-offset: 1px;
+}
+
+.candidate-page__field::placeholder {
+  color: var(--dashboard-muted);
+}
+
+.candidate-page__field[readonly] {
+  color: var(--dashboard-body);
+  background: var(--dashboard-neutral);
+}
+
+.candidate-page__job-grid,
+.candidate-page__application-cards,
+.candidate-page__timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.candidate-page__job-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.candidate-page__job {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 156px;
+  padding: 16px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.candidate-page__job h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.candidate-page__job-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--dashboard-divider);
+  color: var(--dashboard-body);
+  font-size: 13px;
+}
+
+.candidate-page__job-footer a {
+  margin-inline-start: auto;
+}
+
+.candidate-page__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2.22fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.candidate-page__columns--vacancy {
+  grid-template-columns: minmax(0, 2.37fr) minmax(0, 1fr);
+  max-width: 1104px;
+  gap: 24px;
+}
+
+.candidate-page__description {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.candidate-page .ai-transparency {
+  width: 100%;
+  max-width: none;
+  margin: 8px 0 0;
+  padding: 16px;
+  border: 1px solid var(--dashboard-divider);
+  background: var(--dashboard-neutral);
+  color: var(--dashboard-body);
+}
+
+.candidate-page__form {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.candidate-page__form-section,
+.candidate-page__form-footer {
+  border-top: 1px solid var(--dashboard-divider);
+  padding-top: 20px;
+}
+
+.candidate-page__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.candidate-page__optional summary {
+  min-height: 44px;
+  align-content: center;
+  color: var(--dashboard-ink);
+  font-weight: 500;
+}
+
+.candidate-page__drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--dashboard-input);
+  border-radius: 8px;
+  background: var(--dashboard-neutral);
+  text-align: center;
+}
+
+.candidate-page__drop p {
+  font-weight: 400;
+}
+
+.candidate-page__drop strong {
+  font-weight: 500;
+}
+
+.candidate-page__drop--attached {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  text-align: start;
+}
+
+.candidate-page__drop--attached .candidate-page__icon-text {
+  flex: 1 1 180px;
+}
+
+.candidate-page__drop--attached .candidate-page__icon-text div {
+  min-width: 0;
+}
+
+.candidate-page__upload-icon,
+.candidate-page__success-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid var(--dashboard-divider);
+  background: var(--dashboard-surface);
+}
+
+.candidate-page__success-icon {
+  --dashboard-icon-ink: #047857;
+  border: 0;
+  border-radius: 50%;
+  background: #e9fbf1;
+}
+
+.candidate-page__notice {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #eef2ff;
+  color: #373580;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.candidate-dashboard[data-theme='dark'] .candidate-page__notice {
+  background: #2a2942;
+  color: #c8c7ff;
+}
+
+.candidate-page__application-table {
+  overflow: clip;
+}
+
+.candidate-page__application-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.candidate-page__application-table th {
+  text-align: start;
+  font-weight: 500;
+}
+
+.candidate-page__application-table :is(th, td) {
+  padding: 12px 20px;
+}
+
+.candidate-page__application-table th:first-child {
+  width: 41%;
+}
+
+.candidate-page__application-table thead th {
+  background: var(--dashboard-neutral);
+  color: var(--dashboard-body);
+  font-size: 13px;
+}
+
+.candidate-page__application-table tbody tr {
+  border-top: 1px solid var(--dashboard-divider);
+}
+
+.candidate-page__application-cards {
+  display: none;
+}
+
+.candidate-page__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 99px;
+  background: var(--dashboard-neutral);
+  color: var(--dashboard-body);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.candidate-page__status:is([data-status='shortlisted'], [data-status='screening'])::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.candidate-page__status[data-status='shortlisted'] {
+  background: #e9fbf1;
+  color: #067647;
+}
+
+.candidate-page__status[data-status='screening'] {
+  background: #fff6e8;
+  color: #854008;
+}
+
+.candidate-dashboard[data-theme='dark'] .candidate-page__status[data-status='shortlisted'] {
+  background: #193d32;
+  color: #9de7bf;
+}
+
+.candidate-dashboard[data-theme='dark'] .candidate-page__status[data-status='screening'] {
+  background: #473323;
+  color: #f6cf9f;
+}
+
+.candidate-page__timeline {
+  padding: 16px 0 0 36px;
+  border-top: 1px solid var(--dashboard-divider);
+}
+
+.candidate-page__timeline li {
+  position: relative;
+  display: grid;
+  gap: 4px;
+}
+
+.candidate-page__timeline li::before {
+  content: '';
+  position: absolute;
+  inset: 7px auto auto -24px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dashboard-body);
+}
+
+.candidate-page__timeline time {
+  color: var(--dashboard-muted);
+  font-size: 13px;
+}
+
+.candidate-page__next-intro {
+  display: grid;
+  gap: 10px;
+}
+
+.candidate-page__next:has([data-withdraw-open]) .candidate-page__next-intro,
+.candidate-page__withdraw-trigger {
+  display: none;
+}
+
+.candidate-page__withdraw .candidate-page__button {
+  width: 100%;
+}
+
+.candidate-page__withdraw-panel:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+
+.candidate-page__faq {
+  overflow: clip;
+  padding: 0;
+}
+
+.candidate-page__faq h2 {
+  padding: 16px 20px;
+}
+
+.candidate-page__faq details {
+  border-top: 1px solid var(--dashboard-divider);
+}
+
+.candidate-page__faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 12px 20px;
+  font-weight: 500;
+  list-style: none;
+}
+
+.candidate-page__faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.candidate-page__faq details[open] summary .candidate-dashboard__icon {
+  rotate: 180deg;
+}
+
+.candidate-page__faq details div {
+  display: grid;
+  gap: 8px;
+  padding: 0 20px 16px;
+}
+
+@media (max-width: 54rem) {
+  .candidate-page :is(.candidate-page__columns, .candidate-page__job-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .candidate-page__panel {
+    padding: 16px;
+  }
+
+  .candidate-page__faq {
+    padding: 0;
+  }
+
+  .candidate-page__application-table {
+    display: none;
+  }
+
+  .candidate-page__application-cards {
+    display: grid;
+    gap: 16px;
+  }
+
+  .candidate-page__application-cards h2 {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .candidate-page__drop--attached {
+    gap: 4px;
+    padding: 12px;
+  }
+
+  .candidate-page__drop--attached .candidate-page__icon-text {
+    flex-basis: 100%;
+  }
+
+  .candidate-page__drop--attached .candidate-page__icon-text p {
+    display: none;
+  }
+
+  .candidate-page__progress > .candidate-page__stack:not(.candidate-page__history) {
+    display: contents;
+  }
+
+  .candidate-page__progress .candidate-page__next {
+    order: -1;
+  }
+
+  .candidate-page .candidate-page__mobile-apply {
+    display: inline-flex;
+  }
+
+  .candidate-page .candidate-page__apply-summary {
+    display: none;
+  }
+
+  .candidate-page__form .candidate-page__actions > *,
+  .candidate-page__narrow > .candidate-page__actions > * {
+    width: 100%;
+  }
+}
+
+@media (max-width: 32rem) {
+  .candidate-page__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .candidate-page__list-toolbar input {
+    width: 100%;
+  }
+}

@@ -1,5 +1,9 @@
-import { useRef, useState, type SubmitEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import CvUpload from './CvUpload'
+import { CandidateBackLink, CandidatePageHeading } from './CandidatePageParts'
+import { CandidatePortalIcon } from './CandidatePortalLayout'
+import { applicationPath, candidatePages, vacancyPath } from './candidateRoutes'
+import { aiTransparencyContent } from './aiTransparencyContent'
 
 type ApplicationFormProps = {
   vacancyId: string
@@ -11,6 +15,7 @@ type ApplicationFormProps = {
 type SubmissionState =
   | { kind: 'idle' }
   | { kind: 'closed'; message: string }
+  | { kind: 'duplicate' }
   | { kind: 'error'; message: string }
   | { kind: 'success'; applicationId: string }
 
@@ -27,7 +32,6 @@ const uploadErrors: Record<number, string> = {
 }
 
 const errorMessages: Record<string, string> = {
-  already_applied: 'You have already applied for this role.',
   submission_conflict: 'We couldn’t accept this submission. Contact the hiring team if you need help.',
   vacancy_closed: vacancyClosed,
   vacancy_not_found: 'This vacancy is no longer available.',
@@ -130,6 +134,13 @@ export default function ApplicationForm({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const submitting = useRef(false)
+  const confirmation = useRef<HTMLDivElement>(null)
+  const detailsHref = vacancyPath(vacancyId)
+  const selectedFileError = file ? validateFile(file) : undefined
+
+  useEffect(() => {
+    if (submission.kind === 'success') confirmation.current?.focus()
+  }, [submission.kind])
 
   function handleFileChange(nextFile: File | null) {
     if (submitting.current) return
@@ -213,6 +224,10 @@ export default function ApplicationForm({
 
       if (!response.ok) {
         const code = readErrorCode(body)
+        if (code === 'already_applied') {
+          setSubmission({ kind: 'duplicate' })
+          return
+        }
         const message =
           errorMessages[code] ??
           (response.status === 422
@@ -252,70 +267,99 @@ export default function ApplicationForm({
 
   if (submission.kind === 'success') {
     return (
-      <section className="application-form" role="status">
-        <h2>Application submitted</h2>
-        <p>We received your application for {vacancyTitle}.</p>
-        <p>Application reference <strong>{submission.applicationId}</strong></p>
-      </section>
+      <div className="candidate-page" ref={confirmation} tabIndex={-1}>
+        <CandidatePageHeading title="Application submitted" />
+        <section className="candidate-page__panel candidate-page__stack candidate-page__narrow">
+          <span className="candidate-page__success-icon"><CandidatePortalIcon name="check" /></span>
+          <h2>{vacancyTitle}</h2>
+          <p role="status">Your CV and application have been received. Track your application to see its current status.</p>
+          <div className="candidate-page__actions candidate-page__form-footer">
+            <a className="candidate-page__button candidate-page__button--primary" href={applicationPath(submission.applicationId)}>Track application</a>
+            <a className="candidate-page__button" href={candidatePages.jobs}>Browse jobs</a>
+          </div>
+        </section>
+      </div>
     )
   }
 
   if (submission.kind === 'closed') {
-    return <p role="alert">{submission.message}</p>
+    return <div className="candidate-page">
+      <CandidateBackLink href={candidatePages.jobs}>Jobs</CandidateBackLink>
+      <p role="alert">{submission.message}</p>
+    </div>
+  }
+
+  if (submission.kind === 'duplicate') {
+    return <div className="candidate-page">
+      <CandidateBackLink href={detailsHref}>Job details</CandidateBackLink>
+      <CandidatePageHeading title="Already applied"><p>{vacancyTitle}</p></CandidatePageHeading>
+      <div className="candidate-page__panel candidate-page__stack candidate-page__narrow">
+        <p role="status">You have already applied for this role.</p>
+        <a className="candidate-page__button candidate-page__button--primary" href={candidatePages.applications}>View my applications</a>
+      </div>
+    </div>
   }
 
   return (
-    <section className="application-form" aria-labelledby="apply-heading">
-      <h2 id="apply-heading">Apply for this role</h2>
-
-      <form onSubmit={submitApplication}>
-        <fieldset disabled={isSubmitting}>
-          <legend>Your details</legend>
-
-          <label>
-            First name
-            <input name="first_name" autoComplete="given-name" maxLength={100} required />
-          </label>
-
-          <label>
-            Last name
-            <input name="last_name" autoComplete="family-name" maxLength={100} required />
-          </label>
-
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="email" maxLength={254} required />
-          </label>
-
-          <label>
-            Phone number (optional)
-            <input name="phone_number" type="tel" autoComplete="tel" maxLength={40} />
-          </label>
-
-          <label>
-            Cover letter (optional)
-            <textarea name="cover_letter" rows={5} maxLength={4000} />
-          </label>
-
-          <label>
-            LinkedIn profile URL (optional)
-            <input
-              name="linkedin_url"
-              type="url"
-              maxLength={500}
-              placeholder="https://www.linkedin.com/in/your-profile"
-            />
-          </label>
-
-          <CvUpload file={file} onFileChange={handleFileChange} />
-
-          <button type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Submitting…' : 'Submit application'}
-          </button>
-        </fieldset>
-      </form>
-
-      {submission.kind === 'error' && <p role="alert">{submission.message}</p>}
-    </section>
+    <div className="candidate-page">
+      <CandidateBackLink href={detailsHref}>Job details</CandidateBackLink>
+      <CandidatePageHeading title="Apply for this job"><p>{vacancyTitle}</p></CandidatePageHeading>
+      <div className="candidate-page__columns candidate-page__columns--vacancy">
+        <form className="candidate-page__panel" onSubmit={submitApplication}
+          onInvalid={event => {
+            const details = (event.target as HTMLElement).closest('details')
+            if (details) details.open = true
+          }}>
+          <fieldset className="candidate-page__form" disabled={isSubmitting}>
+            <legend className="sr-only">Application details</legend>
+            <CvUpload file={file} onFileChange={handleFileChange} error={selectedFileError} />
+            <div className="candidate-page__form-section candidate-page__stack">
+              <h2>Contact details</h2>
+              <div className="candidate-page__pair">
+                <label>First name *<input className="candidate-page__field" name="first_name"
+                  autoComplete="given-name" maxLength={100} required /></label>
+                <label>Last name *<input className="candidate-page__field" name="last_name"
+                  autoComplete="family-name" maxLength={100} required /></label>
+              </div>
+              <label>Email *<input className="candidate-page__field" name="email" type="email"
+                autoComplete="email" maxLength={254} required /></label>
+              <details className="candidate-page__optional">
+                <summary>Additional details (optional)</summary>
+                <div className="candidate-page__stack">
+                  <label>Phone number<input className="candidate-page__field" name="phone_number"
+                    type="tel" autoComplete="tel" maxLength={40} /></label>
+                  <label>Cover letter<textarea className="candidate-page__field" name="cover_letter" rows={5} maxLength={4000} /></label>
+                  <label>LinkedIn profile URL<input className="candidate-page__field" name="linkedin_url" type="url"
+                    autoComplete="url" maxLength={500} /></label>
+                </div>
+              </details>
+            </div>
+            <div className="candidate-page__form-section">
+              <div className="candidate-page__notice">
+                <strong>How AI is used in hiring</strong>
+                <p>AI helps the recruitment team extract CV details and compare them with role requirements.
+                  People review the evidence and make hiring decisions. {aiTransparencyContent.retention}</p>
+              </div>
+            </div>
+            <div className="candidate-page__form-section candidate-page__stack">
+              <p>By submitting, you confirm this is your CV and you have read how your information is used.</p>
+              {submission.kind === 'error' && <p className="candidate-page__error" role="alert">{submission.message}</p>}
+              <div className="candidate-page__actions">
+                <button className="candidate-page__button candidate-page__button--primary" type="submit"
+                  disabled={isSubmitting || !file || Boolean(selectedFileError)}>
+              {isSubmitting ? 'Submitting…' : 'Submit Application'}
+                </button>
+                {!isSubmitting && <a className="candidate-page__button" href={detailsHref}>Cancel</a>}
+              </div>
+              {!file && <p>Attach a PDF and complete the required details.</p>}
+            </div>
+          </fieldset>
+        </form>
+        <aside className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__apply-summary">
+          <h2>{vacancyTitle}</h2><p>Surge Global</p>
+          <a className="candidate-page__text-link" href={detailsHref}>View job details</a>
+        </aside>
+      </div>
+    </div>
   )
 }

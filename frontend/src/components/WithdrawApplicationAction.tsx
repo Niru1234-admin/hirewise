@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 
 const activeStages = new Set(['submitted', 'screening', 'shortlisted'])
-const buttonClass = 'rounded-md border px-3 py-2 text-sm focus-visible:outline-2 disabled:opacity-60 aria-disabled:opacity-60'
+const buttonClass = 'candidate-page__button'
 
 type Props = {
   applicationId: string
@@ -27,18 +27,23 @@ export default function WithdrawApplicationAction({
   const trigger = useRef<HTMLButtonElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const errorMessage = useRef<HTMLParagraphElement>(null)
+  const restoreFocus = useRef(false)
 
   useEffect(() => () => pending.current?.abort(), [])
 
   useEffect(() => {
     if (state.kind === 'confirm') cancelButton.current?.focus()
     if (state.kind === 'error') errorMessage.current?.focus()
+    if (state.kind === 'idle' && restoreFocus.current) {
+      restoreFocus.current = false
+      trigger.current?.focus()
+    }
   }, [state.kind])
 
   function cancel() {
     if (pending.current) return
+    restoreFocus.current = true
     setState({ kind: 'idle' })
-    trigger.current?.focus()
   }
 
   async function withdraw() {
@@ -94,7 +99,8 @@ export default function WithdrawApplicationAction({
 
   return (
     <div
-      className="mt-2 space-y-2"
+      className="candidate-page__withdraw"
+      data-withdraw-open={expanded || undefined}
       onKeyDown={event => {
         if (event.key === 'Escape' && expanded && !saving) cancel()
       }}
@@ -102,7 +108,7 @@ export default function WithdrawApplicationAction({
       <button
         ref={trigger}
         type="button"
-        className={buttonClass}
+        className={expanded ? 'candidate-page__withdraw-trigger' : buttonClass}
         aria-expanded={expanded}
         aria-controls={panelId}
         disabled={saving}
@@ -115,24 +121,25 @@ export default function WithdrawApplicationAction({
         hidden={!expanded}
         role="group"
         aria-labelledby={`${panelId}-question`}
-        className="space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]"
+        className="candidate-page__withdraw-panel"
       >
-        <p id={`${panelId}-question`}>Withdraw your application for {vacancyTitle}? This stops consideration for this vacancy.</p>
+        <h2 id={`${panelId}-question`}>Withdraw this application?</h2>
+        <p>You will stop being considered for {vacancyTitle}. This cannot be undone.</p>
         {state.kind === 'error' && <p ref={errorMessage} tabIndex={-1} role="alert">{state.message}</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className="candidate-page__stack">
           {recovery === 'reload' && (
             <button type="button" className={buttonClass} onClick={onReload}>Reload applications</button>
           )}
           {recovery !== 'reload' && recovery !== 'sign-in' && (
             <button
               type="button"
-              className={buttonClass}
+              className={buttonClass + ' candidate-page__button--primary'}
               aria-disabled={saving}
               onClick={() => {
                 if (!saving) void withdraw()
               }}
             >
-              {saving ? 'Withdrawing…' : recovery === 'retry' ? 'Try again' : 'Confirm withdrawal'}
+              {saving ? 'Withdrawing…' : recovery === 'retry' ? 'Try again' : 'Withdraw'}
             </button>
           )}
           <button ref={cancelButton} type="button" className={buttonClass} disabled={saving} onClick={cancel}>
