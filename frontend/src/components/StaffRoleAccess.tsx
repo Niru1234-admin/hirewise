@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
+import StaffAccountManagement from './StaffAccountManagement'
 import type { StaffRoleRoute } from './staffRoleRoutes'
 import './staff-auth.css'
 
@@ -215,7 +216,16 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
               `${config.title} workspace`}
         </h1>
         {result.kind === 'allowed' && (
-          <p className="staff-auth__intro">Signed in as <strong>{auth.session.user.email}</strong></p>
+          <>
+            <p className="staff-auth__intro">Signed in as <strong>{auth.session.user.email}</strong></p>
+            {config.role === 'admin' && (
+              <StaffAccountManagement
+                key={auth.session.user.id}
+                accessToken={auth.session.access_token}
+                adminId={auth.session.user.id}
+              />
+            )}
+          </>
         )}
         {result.kind === 'denied' && (
           <p className="staff-auth__message" role="alert">
