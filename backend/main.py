@@ -20,6 +20,7 @@ from account import get_my_account
 from account import router as account_router
 
 from staff import router as staff_router
+from staff_role_access import router as staff_role_access_router
 
 from cv_profiles import router as cv_profile_router
 from vacancy_criteria import router as vacancy_criteria_router
@@ -37,6 +38,7 @@ app.include_router(applications_router)
 app.include_router(application_withdrawals_router)
 app.include_router(account_router)
 app.include_router(staff_router)
+app.include_router(staff_role_access_router)
 app.include_router(cv_profile_router)
 app.include_router(vacancy_criteria_router)
 app.include_router(cv_match_scores_router)
