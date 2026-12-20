@@ -61,7 +61,7 @@ class CvExtractionTests(unittest.TestCase):
             request=httpx.Request("POST", "http://127.0.0.1:11434/api/chat"),
             json={
                 "done": True,
-                "message": {"content": json.dumps(PROFILE)},
+                "message": {"content": json.dumps({"items": ["Python"]})},
             },
         )
 
@@ -150,7 +150,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [PARSED, CORRECTED[2:]]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF") as read_pdf,
-            patch("cv_profiles.read_cv_pages", return_value=["CV page one"]),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
             patch("cv_profiles.extract_cv") as extract,
         ):
             response = self.client.patch(URL, json=CORRECTION)
@@ -179,7 +179,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [PARSED, None, CORRECTED]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_pages", return_value=["CV page one"]),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
         ):
             response = self.client.patch(URL, json=CORRECTION)
 
@@ -193,7 +193,7 @@ class CvProfileRouteTests(unittest.TestCase):
         }
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_pages", return_value=["CV page one"]),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
             patch("cv_profiles.save_cv_correction") as save,
         ):
             response = self.client.patch(URL, json=change)
