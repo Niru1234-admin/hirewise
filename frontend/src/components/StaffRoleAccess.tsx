@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
-import { staffRoleRoutes, type StaffRoleRoute } from './staffRoleRoutes'
+import type { StaffRoleRoute } from './staffRoleRoutes'
 import './staff-auth.css'
 
 type Props = {
@@ -19,23 +19,6 @@ type RoleCheck =
   | { kind: 'error'; message: string }
 
 type Verification = { auth: AuthSession; attempt: number; result: RoleCheck }
-
-export function StaffSignInLinks({ currentRole }: { currentRole?: StaffRoleRoute['role'] }) {
-  return (
-    <nav className="staff-auth__intro" aria-label="Other staff sign-in pages">
-      <ul className="flex flex-wrap gap-x-4 gap-y-2">
-        {currentRole && (
-          <li><a className="underline underline-offset-2" href="/staff/sign-in">Recruiter sign-in</a></li>
-        )}
-        {staffRoleRoutes.filter(route => route.role !== currentRole).map(route => (
-          <li key={route.role}>
-            <a className="underline underline-offset-2" href={route.signInPath}>{route.title} sign-in</a>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  )
-}
 
 function StaffShell({ children, split = false }: { children: ReactNode; split?: boolean }) {
   return (
@@ -255,7 +238,6 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
             Sign out
           </Button>
         </div>
-        {result.kind !== 'allowed' && <StaffSignInLinks currentRole={config.role} />}
       </StaffShell>
     )
   }
@@ -306,7 +288,6 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
           </Button>
         </form>
         {message && <p className="staff-auth__message" role="alert">{message}</p>}
-        <StaffSignInLinks currentRole={config.role} />
       </section>
     </StaffShell>
   )
