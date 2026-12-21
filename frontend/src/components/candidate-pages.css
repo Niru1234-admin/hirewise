@@ -51,7 +51,8 @@
 }
 
 .candidate-page__panel,
-.candidate-page__application-table {
+.candidate-page__application-table,
+.candidate-page__application-cards {
   min-width: 0;
   border: 1px solid var(--dashboard-divider);
   border-radius: 16px;
@@ -87,6 +88,10 @@
 
 .candidate-page__narrow {
   width: min(100%, 680px);
+}
+
+.candidate-page__confirmation {
+  width: min(100%, 700px);
 }
 
 .candidate-page__stack {
@@ -373,9 +378,16 @@
 
 .candidate-page__success-icon {
   --dashboard-icon-ink: #047857;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 50%;
   background: #e9fbf1;
+}
+
+.candidate-dashboard[data-theme='dark'] .candidate-page__success-icon {
+  --dashboard-icon-ink: #9de7bf;
+  background: #19392e;
 }
 
 .candidate-page__notice {
@@ -575,12 +587,40 @@
 
   .candidate-page__application-cards {
     display: grid;
-    gap: 16px;
+    box-shadow: none;
+  }
+
+  .candidate-page__application-cards li {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    padding: 16px 16px 12px;
+  }
+
+  .candidate-page__application-cards li + li {
+    border-top: 1px solid var(--dashboard-divider);
   }
 
   .candidate-page__application-cards h2 {
     font-size: 16px;
     line-height: 24px;
+  }
+
+  .candidate-page__application-cards p {
+    color: var(--dashboard-muted);
+    font-size: 13px;
+  }
+
+  .candidate-page__application-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 8px;
+  }
+
+  .candidate-page__application-actions a {
+    margin-inline-start: auto;
   }
 
   .candidate-page__drop--attached {

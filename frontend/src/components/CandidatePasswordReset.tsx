@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isAuthRetryableFetchError, isAuthSessionMissingError, type Session } from '@supabase/supabase-js'
 import { Button } from '@/components/base/buttons/button'
 import { Input } from '@/components/base/input/input'
@@ -99,6 +99,14 @@ export default function CandidatePasswordReset() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const pending = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const state = complete ? 'complete' : requested ? 'requested' : access.kind
+  const previousState = useRef(state)
+
+  useEffect(() => {
+    if (previousState.current !== state) heading.current?.focus()
+    previousState.current = state
+  }, [state])
 
   async function requestLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -177,7 +185,6 @@ export default function CandidatePasswordReset() {
     }
   }
 
-  const state = complete ? 'complete' : requested ? 'requested' : access.kind
   const [title, intro] = recoveryCopy[state]
   const request = state === 'request' || state === 'expired'
 
@@ -187,7 +194,7 @@ export default function CandidatePasswordReset() {
       <main className="candidate-auth__layout">
         <section className="candidate-auth__content" aria-labelledby="candidate-auth-title">
           <CandidateAuthBrand />
-          <h1 id="candidate-auth-title">{title}</h1>
+          <h1 id="candidate-auth-title" ref={heading} tabIndex={-1}>{title}</h1>
           {intro && <p className="candidate-auth__intro" role={state === 'expired' ? 'alert' : undefined}>{intro}</p>}
           {(request || state === 'verified') && (
             <form className="candidate-auth__form" onSubmit={request ? requestLink : updatePassword}>

@@ -269,7 +269,7 @@ export default function ApplicationForm({
     return (
       <div className="candidate-page" ref={confirmation} tabIndex={-1}>
         <CandidatePageHeading title="Application submitted" />
-        <section className="candidate-page__panel candidate-page__stack candidate-page__narrow">
+        <section className="candidate-page__panel candidate-page__stack candidate-page__narrow candidate-page__confirmation">
           <span className="candidate-page__success-icon"><CandidatePortalIcon name="check" /></span>
           <h2>{vacancyTitle}</h2>
           <p role="status">Your CV and application have been received. Track your application to see its current status.</p>

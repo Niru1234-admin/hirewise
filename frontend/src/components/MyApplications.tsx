@@ -44,9 +44,11 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
   const outcome = useRef<HTMLParagraphElement>(null)
   const status = application.status
   const withdrawn = status === 'withdrawn'
+  const wasWithdrawn = useRef(withdrawn)
 
   useEffect(() => {
-    if (withdrawn) outcome.current?.focus()
+    if (withdrawn && !wasWithdrawn.current) outcome.current?.focus()
+    wasWithdrawn.current = withdrawn
   }, [withdrawn])
 
   return (
@@ -69,9 +71,14 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
         <div className="candidate-page__stack">
           <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__next">
             <div className="candidate-page__next-intro">
-              <h2>{withdrawn ? 'Application withdrawn' : 'Next step'}</h2>
+              <h2>Next step</h2>
               {withdrawn
-                ? <p ref={outcome} tabIndex={-1} role="status">You withdrew this application and are no longer being considered for this role.</p>
+                ? <>
+                  <p ref={outcome} tabIndex={-1} role="status">
+                    Your application has been withdrawn. No further action is required. You can explore other open roles.
+                  </p>
+                  <a className="candidate-page__button" href={candidatePages.jobs}>Browse jobs</a>
+                </>
                 : status === 'rejected'
                   ? <p>This application is no longer being considered.</p>
                   : status && labels.has(status) ? <>
@@ -138,12 +145,15 @@ export default function MyApplications({ accessToken }: { accessToken: string })
           </table>
         </div>
         <ul className="candidate-page__application-cards" aria-label="My Applications" role="list">
-          {state.data.map(application => <li key={application.application_id} className="candidate-page__panel candidate-page__stack">
-            <div className="candidate-page__section-heading">
-              <h2>{application.vacancy_title}</h2><StatusBadge status={application.status} />
+          {state.data.map(application => <li key={application.application_id}>
+            <div>
+              <h2>{application.vacancy_title}</h2>
+              {application.submitted_at && <p>Applied <CandidateDate value={application.submitted_at} /></p>}
             </div>
-            {application.submitted_at && <p>Applied <CandidateDate value={application.submitted_at} /></p>}
-            <div className="candidate-page__job-footer"><ViewApplication application={application} /></div>
+            <div className="candidate-page__application-actions">
+              <StatusBadge status={application.status} />
+              <ViewApplication application={application} />
+            </div>
           </li>)}
         </ul>
       </>}

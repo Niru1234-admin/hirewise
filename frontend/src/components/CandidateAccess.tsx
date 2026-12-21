@@ -31,6 +31,7 @@ export default function CandidateAccess({
   const [message, setMessage] = useState('')
   const [emailError, setEmailError] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const registrationHeading = useRef<HTMLHeadingElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
   const passwordInput = useRef<HTMLInputElement>(null)
 
@@ -41,6 +42,10 @@ export default function CandidateAccess({
     })
     return () => data.subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (registering) registrationHeading.current?.focus()
+  }, [registering])
 
   if (loading) return <p role="status">Checking your session…</p>
 
@@ -120,7 +125,7 @@ export default function CandidateAccess({
       <main className="candidate-auth__layout">
         <section className="candidate-auth__content" aria-labelledby="candidate-auth-title">
           <CandidateAuthBrand />
-          <h1 id="candidate-auth-title">
+          <h1 id="candidate-auth-title" ref={registering ? registrationHeading : undefined} tabIndex={registering ? -1 : undefined}>
             {registering ? 'Create an account' : 'Welcome'}
           </h1>
           <p className="candidate-auth__intro">{registering
