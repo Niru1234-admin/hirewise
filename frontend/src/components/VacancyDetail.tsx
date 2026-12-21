@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import AiTransparencyNotice from './AiTransparencyNotice';
-import ApplicationForm from './ApplicationForm'
+import ApplicationForm, { type CandidateName } from './ApplicationForm'
 
 type Vacancy = {
     id: string
@@ -25,9 +25,11 @@ const deadlineFormatter = new Intl.DateTimeFormat('en-GB', {
 export default function VacancyDetail({
   id,
   accessToken,
+  candidateName,
 }: {
   id: string
   accessToken: string
+  candidateName: CandidateName
 }) {
     const [state, setState] = useState<DetailState>({ kind: 'loading' })
     const [attempt, setAttempt] = useState(0)
@@ -134,6 +136,7 @@ export default function VacancyDetail({
                     vacancyId={state.vacancy.id}
                     vacancyTitle={state.vacancy.title}
                     accessToken={accessToken}
+                    candidateName={candidateName}
                     onVacancyUnavailable={retry}
                 />
             )}

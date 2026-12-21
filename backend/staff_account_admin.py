@@ -46,6 +46,11 @@ insert into hirewise.staff_account_directory(user_id, display_name, last_role, u
 values (%s,%s,%s,%s)
 """
 UPDATE_ROLE = "update hirewise.staff_roles set role=%s where user_id=%s"
+INSERT_AUDIT_EVENT = """
+insert into hirewise.staff_account_audit
+    (actor_id, target_user_id, action, previous_role, new_role)
+values (%s, %s, %s, %s, %s)
+"""
 ROLE_DELETE_TABLE_LOCK = "lock table hirewise.staff_roles in row exclusive mode"
 # DELETE acquires a table-level RowExclusiveLock; the catalog checks fail closed
 # if the reviewed migration is absent, a new inbound FK appears, or a custom
@@ -181,17 +186,19 @@ def lock_active(connection, user_id: UUID, expected: StaffSnapshot) -> ManagedSt
 
 
 def create_auth_user(fields: StaffCreate) -> UUID:
-    # Only enable manually on the team's DEVELOPMENT project. The production
-    # version should use verified employee onboarding/invitations instead.
+    # Provision only on the explicitly enabled development project or local stack.
     url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
     key = os.getenv("STAFF_ADMIN_SECRET_KEY", "").strip()
     if os.getenv("STAFF_ADMIN_DEV_PROVISIONING") != "true":
         raise fail(503, "Development staff provisioning is disabled.")
     parsed = urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname or
-        not re.fullmatch(r"[a-z0-9-]+\.supabase\.co", parsed.hostname) or
-        parsed.netloc != parsed.hostname or parsed.path or parsed.query or parsed.fragment or
-        not key or not (key.startswith("sb_secret_") or key.startswith("eyJ"))):
+    hosted = parsed.scheme == "https" and re.fullmatch(r"[a-z0-9-]+\.supabase\.co", parsed.netloc)
+    loopback = parsed.scheme == "http" and re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", parsed.netloc)
+    if (
+        not (hosted or loopback)
+        or parsed.path or parsed.query or parsed.fragment
+        or not key.startswith(("sb_secret_", "eyJ"))
+    ):
         raise fail(503, "Staff provisioning is not configured.")
     headers = {"apikey": key, "Content-Type": "application/json"}
     if key.startswith("eyJ"):
@@ -201,7 +208,7 @@ def create_auth_user(fields: StaffCreate) -> UUID:
             f"{url}/auth/v1/admin/users", headers=headers,
             json={"email": fields.email, "password": fields.password.get_secret_value(),
                   "email_confirm": True},
-            timeout=10, follow_redirects=False,
+            timeout=10, follow_redirects=False, trust_env=False,
         )
     except httpx.RequestError:
         raise fail(503, "Account creation could not be confirmed. Check Auth before retrying.") from None
@@ -246,6 +253,7 @@ def create_account(response: Response, admin: Account = Depends(require_staff_ro
             raise fail(503, "New identity could not be verified. Check Auth before retrying.")
         connection.execute(INSERT_ROLE, (user_id, fields.role))
         connection.execute(INSERT_DIRECTORY, (user_id, fields.display_name, fields.role, admin.id))
+        connection.execute(INSERT_AUDIT_EVENT, (admin.id, user_id, "created", None, fields.role))
         return load_one(connection, user_id)
     # Auth and Postgres are separate transactions: a failure after Auth creation
     # can leave an identity with no staff role. Never auto-grant or auto-delete it.
@@ -261,6 +269,7 @@ def update_account(user_id: UUID, fields: StaffEdit, response: Response,
             raise fail(409, "You cannot change your own administrator role.")
         connection.execute(UPDATE_ROLE, (fields.role, user_id))
         connection.execute(SAVE_DIRECTORY, (user_id, fields.display_name, fields.role, admin.id, False))
+        connection.execute(INSERT_AUDIT_EVENT, (admin.id, user_id, "updated", current.role, fields.role))
         return load_one(connection, user_id)
 
 
@@ -280,4 +289,5 @@ def deactivate_account(user_id: UUID, fields: StaffSnapshot, response: Response,
         if revoked is None:
             # Raising rolls back the directory update in this transaction too.
             raise fail(503, "Staff deactivation is disabled until the assignment-protection migration is verified.")
+        connection.execute(INSERT_AUDIT_EVENT, (admin.id, user_id, "deactivated", current.role, None))
         return load_one(connection, user_id)

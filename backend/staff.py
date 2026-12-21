@@ -264,13 +264,15 @@ def update_vacancy_applicant_stage(
                 """
                 select application.status::text
                 from hirewise.recruiter_vacancy_assignments as assignment
+                join hirewise.staff_roles as staff
+                  on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
                 join hirewise.applications as application
                   on application.vacancy_id = assignment.vacancy_id
                 where assignment.recruiter_id = %s
                   and assignment.vacancy_id = %s
                   and application.id = %s
                 for update of application
-                for key share of assignment
+                for share of assignment, staff
                 """,
                 (recruiter.id, vacancy_id, application_id),
             ).fetchone()
