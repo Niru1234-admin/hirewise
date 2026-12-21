@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
-from unicodedata import normalize
 from uuid import UUID
 
 import httpx
@@ -16,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from account import Account
 from cv_uploads import db_connection
+from skill_matching import canonical_skill_key, normalized_text, valid_skill_label
 from staff import require_recruiter
 
 router = APIRouter(prefix="/api/staff/recruiter/vacancies/{vacancy_id}")
@@ -138,10 +138,6 @@ class CriteriaApprovalResponse(BaseModel):
     approval: CriteriaVersion | None
 
 
-def normalized_text(text: str) -> str:
-    return " ".join(normalize("NFKC", text).casefold().split())
-
-
 class DraftVersionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -155,15 +151,19 @@ class DraftEdits(DraftVersionRequest):
     @field_validator("criteria")
     @classmethod
     def validate_skill_names(cls, criteria: list[SkillChoice]) -> list[SkillChoice]:
-        names = set()
-        for skill in criteria:
-            label = normalized_text(skill.name)
-            if not any(character.isalnum() for character in label):
-                raise ValueError("Each skill name must contain a letter or number.")
-            if label in names:
-                raise ValueError("Each skill can appear only once across both priorities.")
-            names.add(label)
+        validate_criteria_names(criteria)
         return criteria
+
+
+def validate_criteria_names(criteria: list[SkillChoice]) -> None:
+    names = set()
+    for skill in criteria:
+        if not valid_skill_label(skill.name):
+            raise ValueError("Enter a single job-related skill, not a personal attribute or ambiguous label.")
+        key = canonical_skill_key(skill.name)
+        if key in names:
+            raise ValueError("Each skill, including equivalent aliases, can appear only once.")
+        names.add(key)
 
 
 def contains_phrase(text: str, phrase: str) -> bool:
@@ -217,15 +217,16 @@ def generate_criteria(description: str) -> list[DraftSkill]:
         name = normalized_text(skill.name)
         excerpt = normalized_text(skill.source_excerpt)
         if (
-            not any(character.isalnum() for character in name)
+            not valid_skill_label(skill.name)
             or not contains_phrase(source, excerpt)
             or not contains_phrase(excerpt, name)
         ):
             raise ValueError("A drafted skill is unsupported by the description.")
-        previous = unique_skills.get(name)
+        key = canonical_skill_key(skill.name)
+        previous = unique_skills.get(key)
         if previous is not None and previous.priority != skill.priority:
             raise ValueError("A skill was assigned conflicting priorities.")
-        unique_skills.setdefault(name, skill)
+        unique_skills.setdefault(key, skill)
 
     return list(unique_skills.values())
 
@@ -448,6 +449,13 @@ def approve_criteria(
             or draft.revision != approval.expected_revision
         ):
             raise draft_changed()
+
+        try:
+            validate_criteria_names(draft.criteria)
+        except ValueError as error:
+            raise HTTPException(
+                422, str(error), headers=PRIVATE_HEADERS
+            ) from error
 
         latest = read_latest_version(connection, vacancy_id)
         state = approval_response(draft, latest)

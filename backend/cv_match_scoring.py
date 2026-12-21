@@ -1,17 +1,11 @@
 from typing import Literal, TypedDict
 
 from cv_profiles import ExtractedItem
-from vacancy_criteria import SavedSkill, normalized_text
+from skill_matching import canonical_skill_key, recorded_skill_keys, valid_skill_label
+from vacancy_criteria import SavedSkill
 
-SCORER_VERSION = "exact-skills-v1"
+SCORER_VERSION = "evidence-skills-v2"
 WEIGHTS = {"must_have": 2, "nice_to_have": 1}
-SKILL_CATALOG = {
-    normalized_text(name): name
-    for name in (
-        "Python", "SQL", "Git", "JavaScript", "TypeScript", "React",
-        "HTML", "CSS", "FastAPI", "PostgreSQL", "Docker", "Linux",
-    )
-}
 
 
 class SkillEvidence(TypedDict):
@@ -31,17 +25,11 @@ class ScoreResult(TypedDict):
 def supported_criteria(criteria: list[SavedSkill]) -> dict[str, SavedSkill] | None:
     by_name = {}
     for criterion in criteria:
-        key = normalized_text(criterion.name)
-        if key not in SKILL_CATALOG or key in by_name:
+        key = canonical_skill_key(criterion.name)
+        if not valid_skill_label(criterion.name) or key in by_name:
             return None
         by_name[key] = criterion
     return by_name or None
-
-
-def recorded_skill_keys(text: str) -> list[str]:
-    # A grouped entry must consist entirely of recognized skill labels.
-    keys = [normalized_text(label) for label in text.split(",")]
-    return keys if all(key in SKILL_CATALOG for key in keys) else []
 
 
 def score_cv_skills(
@@ -63,7 +51,7 @@ def score_cv_skills(
         if pages:
             matched_weight += weight
         evidence.append({
-            "criterion": SKILL_CATALOG[key],
+            "criterion": criterion.name,
             "priority": criterion.priority,
             "status": "supported" if pages else "missing_evidence",
             "pages": pages,

@@ -2,6 +2,7 @@ export type ApplicantMatchStatus =
   | 'ready'
   | 'not_scored'
   | 'profile_unavailable'
+  | 'skills_review_required'
   | 'no_approved_criteria'
   | 'unsupported_criteria'
   | 'score_unavailable'
@@ -18,8 +19,9 @@ const statusText: Record<ApplicantMatchStatus, string> = {
   ready: 'Score unavailable',
   not_scored: 'Not scored yet',
   profile_unavailable: 'CV profile unavailable',
+  skills_review_required: 'CV skill verification needed',
   no_approved_criteria: 'Criteria approval needed',
-  unsupported_criteria: 'Criteria unsupported for scoring',
+  unsupported_criteria: 'Criteria need correction and reapproval',
   score_unavailable: 'Score unavailable',
   withdrawn: 'Withdrawn',
 }
@@ -35,7 +37,7 @@ export default function ApplicantMatchScore({
   if (matchStatus === 'ready' && match_score != null && match_rank != null) {
     return (
       <div className="space-y-1">
-        <span className="font-medium">{match_score}% (rank {match_rank})</span>
+        <span className="font-medium">{match_score}% coverage (rank {match_rank})</span>
         {criteria_version != null && (
           <span className="block text-xs">Approved criteria v{criteria_version}</span>
         )}

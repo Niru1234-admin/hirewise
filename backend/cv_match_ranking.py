@@ -6,7 +6,9 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from account import Account
-from applicant_filters import ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, read_applicant_filters
+from applicant_filters import (
+    ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, CV_NEEDS_REVIEW, read_applicant_filters,
+)
 from cv_match_scores import match_transaction, read_approved_criteria
 from cv_match_scoring import SCORER_VERSION, supported_criteria
 from cv_profiles import PRIVATE_HEADERS
@@ -20,7 +22,7 @@ RANKED_APPLICANTS_SQL_TEMPLATE = """
            application.first_name || ' ' || application.last_name,
            application.submitted_at,
            application.status,
-           coalesce(profile.status = 'needs_review', false),
+           {needs_review},
            (
                upload.id is not null
                and profile.status = 'parsed'
@@ -43,15 +45,18 @@ RANKED_APPLICANTS_SQL_TEMPLATE = """
     where application.vacancy_id = %s
     order by application.submitted_at desc, application.id
 """
-READ_RANKED_APPLICANTS_SQL = RANKED_APPLICANTS_SQL_TEMPLATE.format(skill_column="")
+READ_RANKED_APPLICANTS_SQL = RANKED_APPLICANTS_SQL_TEMPLATE.format(
+    needs_review=CV_NEEDS_REVIEW, skill_column=""
+)
 READ_RANKED_APPLICANTS_WITH_SKILLS_SQL = RANKED_APPLICANTS_SQL_TEMPLATE.format(
-    skill_column=CURRENT_CV_SKILLS_COLUMN
+    needs_review=CV_NEEDS_REVIEW, skill_column=CURRENT_CV_SKILLS_COLUMN
 )
 
 MatchStatus = Literal[
     "ready",
     "not_scored",
     "profile_unavailable",
+    "skills_review_required",
     "withdrawn",
     "no_approved_criteria",
     "unsupported_criteria",
@@ -98,6 +103,8 @@ def load_ranked_applicants(
             match_status = "withdrawn"
         elif not profile_ready:
             match_status = "profile_unavailable"
+        elif needs_review:
+            match_status = "skills_review_required"
         elif blocked is not None:
             match_status = blocked
         elif not has_score:

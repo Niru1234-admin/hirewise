@@ -33,7 +33,7 @@ export default function ApplicantFiltersForm({ vacancyControl, sortControl, revi
       className="staff-panel staff-filters staff-applicant-filters">
       {vacancyControl}
       <label>Applicant name<input name="q" type="search" maxLength={120} placeholder="Search by name" /></label>
-      <label>CV skill<input name="skill" type="search" maxLength={100} placeholder="e.g. SQL" /></label>
+      <label>Verified CV skill<input name="skill" type="search" maxLength={100} placeholder="e.g. SQL" /></label>
       <label>Stage<select name="stage" defaultValue="">
         <option value="">All stages</option>
         {stages.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

@@ -12,7 +12,7 @@ export type ExtractedCv = {
 
 const reviewMessages = {
   unreadable_pdf: 'The submitted PDF could not be read.',
-  no_text: 'The submitted PDF has no selectable text.',
+  no_text: 'No usable text could be extracted from the PDF, including OCR where applicable.',
   limits_exceeded: 'The submitted PDF exceeds the extraction limits.',
   instruction_like_text: 'The CV contains text that requires manual review.',
   unverified_details: 'Some extracted details could not be verified in the PDF.',
@@ -25,6 +25,7 @@ export type ProfileResponse = {
   review_reason: keyof typeof reviewMessages | null
   revision: string | null
   recruiter_corrected: boolean
+  skills_review_required: boolean
 }
 
 type RequestMethod = 'GET' | 'POST'
@@ -35,11 +36,33 @@ type ProfileResult =
 
 type ProfileState = ProfileResult | { kind: 'loading' | 'extracting' }
 
+const emptyProfile: ExtractedCv = { skills: [], qualifications: [], experience: [] }
+
 const categories = [
   { key: 'skills', label: 'Skills' },
   { key: 'qualifications', label: 'Qualifications' },
-  { key: 'experience', label: 'Work experience' },
+  { key: 'experience', label: 'Work experience and projects' },
 ] as const
+
+// Group equivalent display text only. Retain all source pages and leave the
+// persisted profile, matching evidence and editor's individual entries unchanged.
+function groupEvidence(items: CvItem[]) {
+  const groups = new Map<string, { text: string; pages: number[] }>()
+  for (const item of items) {
+    const key = item.text.trim().replace(/\s+/g, ' ').toLowerCase()
+    const existing = groups.get(key)
+    if (existing) {
+      if (!existing.pages.includes(item.page)) existing.pages.push(item.page)
+    } else {
+      groups.set(key, { text: item.text, pages: [item.page] })
+    }
+  }
+  return Array.from(groups, ([key, item]) => ({
+    key,
+    text: item.text,
+    pages: [...item.pages].sort((a, b) => a - b),
+  }))
+}
 
 const buttonClass =
   'rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2'
@@ -74,7 +97,7 @@ export default function CvProfile({
       ? 'Could not extract CV details. Try again.'
       : 'Could not load the CV profile. Try again.'
 
-    return fetch(path, {
+    return fetch(method === 'POST' ? path + '?retry_failed=true' : path, {
       method,
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: 'no-store',
@@ -149,7 +172,7 @@ export default function CvProfile({
 
       {state.kind === 'loading' && <p role="status">Loading CV profile…</p>}
       {state.kind === 'extracting' && (
-        <p role="status">Extracting details from the submitted CV…</p>
+        <p role="status">Extracting CV details. Large or scanned PDFs may take several minutes…</p>
       )}
 
       {state.kind === 'error' && (
@@ -167,19 +190,32 @@ export default function CvProfile({
         </button>
       )}
 
-      {data?.status === 'needs_review' && (
-        <p role="status">
-          <strong>Manual review needed.</strong>{' '}
-          {data.review_reason && reviewMessages[data.review_reason]} Open the submitted CV.
-        </p>
+      {data?.status === 'needs_review' && !editing && (
+        <div className="space-y-2">
+          <p role="status">
+            <strong>Manual review needed.</strong>{' '}
+            {data.review_reason && reviewMessages[data.review_reason]} Open the submitted CV.
+          </p>
+          {data.skills_review_required && data.revision && (
+            <button type="button" className={buttonClass} onClick={() => setEditing(true)}>
+              Enter CV details from the PDF
+            </button>
+          )}
+          {data.review_reason !== 'instruction_like_text' && data.review_reason !== 'unreadable_pdf' && (
+            <button type="button" className={buttonClass} onClick={() => startRequest('POST')}>
+              Retry CV extraction
+            </button>
+          )}
+        </div>
       )}
 
-      {data?.status === 'parsed' && profile && editing && data.revision && (
+      {editing && data?.revision && (
         <CvProfileEditor
           path={path}
           accessToken={accessToken}
-          profile={profile}
+          profile={profile ?? emptyProfile}
           revision={data.revision}
+          reviewRequired={data.skills_review_required}
           onSave={applyCorrection}
           onCancel={() => setEditing(false)}
           onReload={reloadProfile}
@@ -198,6 +234,11 @@ export default function CvProfile({
 
       {data?.status === 'parsed' && profile && !editing && (
         <div className="staff-divider space-y-3">
+          {data.skills_review_required && (
+            <p className="text-sm">
+              Skill verification needed. Check the submitted PDF for unsupported or omitted skills, then confirm the recorded skills.
+            </p>
+          )}
           <details className="space-y-3">
             <summary>{data.recruiter_corrected ? 'View recruiter-corrected details' : 'View extracted details'}</summary>
             {categories.map(({ key, label }) => (
@@ -207,9 +248,12 @@ export default function CvProfile({
                   <p className="text-sm">{data.recruiter_corrected ? 'No details recorded.' : 'No details extracted.'}</p>
                 ) : (
                   <ul className="list-disc space-y-1 pl-5 text-sm">
-                    {profile[key].map((item, index) => (
-                      <li className="[overflow-wrap:anywhere]" key={`${item.page}-${index}`}>
-                        {item.text} <span className="text-slate-600">(p. {item.page})</span>
+                    {groupEvidence(profile[key]).map(item => (
+                      <li className="[overflow-wrap:anywhere]" key={item.key}>
+                        {item.text}{' '}
+                        <span className="text-slate-600">
+                          ({item.pages.length === 1 ? 'p.' : 'pp.'} {item.pages.join(', ')})
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -228,7 +272,7 @@ export default function CvProfile({
                 setEditing(true)
               }}
             >
-              Review extracted CV
+              {data.skills_review_required ? 'Review CV skills' : 'Review extracted CV'}
             </button>
           )}
         </div>

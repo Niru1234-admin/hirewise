@@ -66,8 +66,16 @@ export default function CandidateAccess({
     const form = new FormData(event.currentTarget)
     const email = String(form.get('email') ?? '').trim()
     const password = String(form.get('password') ?? '')
-    const displayName = String(form.get('displayName') ?? '').trim()
+    const firstName = String(form.get('first_name') ?? '').trim()
+    const lastName = String(form.get('last_name') ?? '').trim()
     setMessage('')
+
+    if (registering && (!firstName || !lastName || firstName.length > 100 || lastName.length > 100)) {
+      setMessage('Enter your first and last name using up to 100 characters each.')
+      const field = !firstName || firstName.length > 100 ? 'first_name' : 'last_name'
+      event.currentTarget.querySelector<HTMLInputElement>(`[name="${field}"]`)?.focus()
+      return
+    }
 
     const nextEmailError = validateEmail(email, emailInput.current?.validity.typeMismatch ?? false)
     const nextPasswordError = validatePassword(password)
@@ -80,12 +88,6 @@ export default function CandidateAccess({
       return
     }
 
-    if (registering && !displayName) {
-      setMessage('Enter your display name.')
-      event.currentTarget.querySelector<HTMLInputElement>('[name="displayName"]')?.focus()
-      return
-    }
-
     setBusy(true)
 
     try {
@@ -93,7 +95,10 @@ export default function CandidateAccess({
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/candidate`, data: { display_name: displayName } },
+          options: {
+            emailRedirectTo: `${window.location.origin}/candidate`,
+            data: { first_name: firstName, last_name: lastName, display_name: `${firstName} ${lastName}` },
+          },
         })
         if (error) throw error
 
@@ -133,9 +138,16 @@ export default function CandidateAccess({
             : 'Sign in to your HireWise account.'}</p>
 
           <form className="candidate-auth__form" noValidate onSubmit={handleSubmit}>
-            {registering && <Input label="Display name" name="displayName" autoComplete="name" maxLength={100}
-              placeholder="Your display name" size="lg" wrapperClassName="candidate-sign-in__input"
-              validationBehavior="aria" isRequired hideRequiredIndicator />}
+            {registering && (
+              <>
+                <Input label="First name" name="first_name" autoComplete="given-name" maxLength={100}
+                  placeholder="Your first name" size="lg" wrapperClassName="candidate-sign-in__input"
+                  validationBehavior="aria" isRequired hideRequiredIndicator />
+                <Input label="Last name" name="last_name" autoComplete="family-name" maxLength={100}
+                  placeholder="Your last name" size="lg" wrapperClassName="candidate-sign-in__input"
+                  validationBehavior="aria" isRequired hideRequiredIndicator />
+              </>
+            )}
             <Input
               ref={emailInput}
               label="Email address"

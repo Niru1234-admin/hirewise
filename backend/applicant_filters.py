@@ -4,11 +4,17 @@ from unicodedata import normalize
 
 from fastapi import Query
 
+from skill_matching import canonical_skill_key, recorded_skill_keys, valid_skill_label
+
 
 # The applicant queries provide the profile for the application's current upload.
 # Select only the skill entries and only when the recruiter requests a skill filter.
+CV_NEEDS_REVIEW = """
+    coalesce(profile.status = 'needs_review'
+             or (profile.status = 'parsed' and not profile.skills_verified), false)
+"""
 CURRENT_CV_SKILLS_COLUMN = """
-    , case when profile.status = 'parsed'
+    , case when profile.status = 'parsed' and profile.skills_verified
            then coalesce(profile.recruiter_profile, profile.profile) -> 'skills'
       end as filter_skills
 """
@@ -32,15 +38,13 @@ class ApplicantFilters:
         if not self.skill:
             return True
 
-        if not isinstance(cv_skills, list):
+        if not isinstance(cv_skills, list) or not valid_skill_label(self.skill):
             return False
+        key = canonical_skill_key(self.skill)
         for entry in cv_skills:
             label = entry.get("text") if isinstance(entry, dict) else None
-            if isinstance(label, str):
-                if self.skill == search_text(label):
-                    return True
-                if any(self.skill == search_text(part) for part in label.split(",")):
-                    return True
+            if isinstance(label, str) and key in recorded_skill_keys(label):
+                return True
         return False
 
 

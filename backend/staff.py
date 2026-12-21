@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from account import Account, get_my_account
-from applicant_filters import ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, read_applicant_filters
+from applicant_filters import (
+    ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, CV_NEEDS_REVIEW, read_applicant_filters,
+)
 from cv_uploads import db_connection, read_candidate_cv_pdf
 
 router = APIRouter()
@@ -112,7 +114,7 @@ def list_vacancy_applicants(
                        application.first_name || ' ' || application.last_name,
                        application.submitted_at,
                        application.status,
-                       coalesce(profile.status = 'needs_review', false)
+                       {CV_NEEDS_REVIEW}
                        {skill_column}
                 from hirewise.recruiter_vacancy_assignments as assignment
                 left join hirewise.applications as application
@@ -262,13 +264,15 @@ def update_vacancy_applicant_stage(
                 """
                 select application.status::text
                 from hirewise.recruiter_vacancy_assignments as assignment
+                join hirewise.staff_roles as staff
+                  on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
                 join hirewise.applications as application
                   on application.vacancy_id = assignment.vacancy_id
                 where assignment.recruiter_id = %s
                   and assignment.vacancy_id = %s
                   and application.id = %s
                 for update of application
-                for key share of assignment
+                for share of assignment, staff
                 """,
                 (recruiter.id, vacancy_id, application_id),
             ).fetchone()

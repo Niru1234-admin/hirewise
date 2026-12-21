@@ -20,12 +20,14 @@ type EvidenceRow = {
   matched_weight: number
   pages: number[]
   references: { page: number; text: string }[]
+  context_references?: { page: number; text: string }[]
+  more_context_references?: boolean
   gap_review: { basis: GapBasis; confirmed_at: string } | null
 }
 
 type EvidenceResult =
   | (MatchEvidenceVersion & { status: 'ready'; evidence: EvidenceRow[] })
-  | { status: 'not_scored' | 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
+  | { status: 'not_scored' | 'profile_unavailable' | 'skills_review_required' | 'no_approved_criteria' | 'unsupported_criteria' }
 
 type ReviewChange = {
   criterion: string
@@ -38,7 +40,7 @@ type ViewState =
   | { kind: 'ready'; evidence: EvidenceRow[] }
 
 const statusLabels: Record<EvidenceStatus, string> = {
-  supported: 'CV evidence found',
+  supported: 'Recorded skill evidence found',
   missing_evidence: 'Missing CV evidence',
   confirmed_gap: 'Confirmed skill gap',
 }
@@ -177,8 +179,15 @@ export default function CVMatchEvidence({
       {saveError && <p role="alert">{saveError}</p>}
       {view.kind === 'ready' && (
         <StaffTable label="Skill evidence">
-          <thead><tr><th scope="col">Skill</th><th scope="col">Result</th>
-            <th scope="col">Points</th><th scope="col">Evidence</th><th scope="col">Review</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col" className="min-w-28">Skill</th>
+              <th scope="col">Result</th>
+              <th scope="col">Points</th>
+              <th scope="col" className="min-w-44">Evidence</th>
+              <th scope="col" className="min-w-36">Review</th>
+            </tr>
+          </thead>
           <tbody>{view.evidence.map(row => (
             <tr key={row.criterion}>
               <th scope="row">
@@ -199,7 +208,20 @@ export default function CVMatchEvidence({
                 {row.pages.some(page => !row.references.some(reference => reference.page === page)) && (
                   <p>See the submitted CV ({row.pages.map(page => `PDF page ${page}`).join(', ')}).</p>
                 )}
-                {row.references.length === 0 && row.pages.length === 0 && <span>—</span>}
+                {row.context_references?.length ? (
+                  <div className="mt-2 space-y-1">
+                    <p className="font-medium">Work or project mentions for recruiter review</p>
+                    <p>This context earns zero points. Verify the mentions against the PDF before editing the CV skills.</p>
+                    <ul className="list-disc space-y-1 pl-5">
+                      {row.context_references.map(reference => (
+                        <li className="[overflow-wrap:anywhere]" key={`${reference.page}:${reference.text}`}>
+                          {reference.text} (PDF page {reference.page})
+                        </li>
+                      ))}
+                    </ul>
+                    {row.more_context_references && <p>See the original CV for additional mentions.</p>}
+                  </div>
+                ) : row.references.length === 0 && row.pages.length === 0 && <span>—</span>}
               </td>
               <td>
                 {row.status === 'missing_evidence' && (

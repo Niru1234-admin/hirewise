@@ -5,10 +5,13 @@ import { CandidatePortalIcon } from './CandidatePortalLayout'
 import { applicationPath, candidatePages, vacancyPath } from './candidateRoutes'
 import { aiTransparencyContent } from './aiTransparencyContent'
 
+export type CandidateName = { firstName: string; lastName: string }
+
 type ApplicationFormProps = {
   vacancyId: string
   vacancyTitle: string
   accessToken: string
+  candidateName: CandidateName
   onVacancyUnavailable?: () => void
 }
 
@@ -125,6 +128,7 @@ export default function ApplicationForm({
   vacancyId,
   vacancyTitle,
   accessToken,
+  candidateName,
   onVacancyUnavailable,
 }: ApplicationFormProps) {
   const [uploadId, setUploadId] = useState<string | null>(null)
@@ -317,9 +321,9 @@ export default function ApplicationForm({
               <h2>Contact details</h2>
               <div className="candidate-page__pair">
                 <label>First name *<input className="candidate-page__field" name="first_name"
-                  autoComplete="given-name" maxLength={100} required /></label>
+                  autoComplete="given-name" defaultValue={candidateName.firstName} maxLength={100} required /></label>
                 <label>Last name *<input className="candidate-page__field" name="last_name"
-                  autoComplete="family-name" maxLength={100} required /></label>
+                  autoComplete="family-name" defaultValue={candidateName.lastName} maxLength={100} required /></label>
               </div>
               <label>Email *<input className="candidate-page__field" name="email" type="email"
                 autoComplete="email" maxLength={254} required /></label>

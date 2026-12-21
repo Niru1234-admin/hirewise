@@ -9,9 +9,9 @@ type SaveState =
   | { kind: 'error' | 'conflict'; message: string }
 
 const sections = [
-  { key: 'skills', title: 'Skills', itemName: 'skill', limit: 16 },
-  { key: 'qualifications', title: 'Qualifications', itemName: 'qualification', limit: 10 },
-  { key: 'experience', title: 'Work experience', itemName: 'work experience item', limit: 10 },
+  { key: 'skills', title: 'Skills', itemName: 'skill', limit: 128 },
+  { key: 'qualifications', title: 'Qualifications', itemName: 'qualification', limit: 60 },
+  { key: 'experience', title: 'Work experience and projects', itemName: 'experience or project item', limit: 100 },
 ] as const
 
 const inputClass = 'block w-full min-w-0 rounded-md border p-2 focus-visible:outline-2'
@@ -31,6 +31,7 @@ export default function CvProfileEditor({
   accessToken,
   profile,
   revision,
+  reviewRequired,
   onSave,
   onCancel,
   onReload,
@@ -39,6 +40,7 @@ export default function CvProfileEditor({
   accessToken: string
   profile: ExtractedCv
   revision: string
+  reviewRequired: boolean
   onSave: (data: ProfileResponse) => void
   onCancel: () => void
   onReload: (onError: (message: string) => void) => void
@@ -95,8 +97,8 @@ export default function CvProfileEditor({
       experience: draft.experience.map(savedItem),
     }
     const items = [...revised.skills, ...revised.qualifications, ...revised.experience]
-    if (items.some(item => !item.text || !Number.isInteger(item.page) || item.page < 1 || item.page > 10)) {
-      setState({ kind: 'error', message: 'Enter a detail and a whole PDF page number from 1 to 10 for each item.' })
+    if (items.some(item => !item.text || !Number.isInteger(item.page) || item.page < 1 || item.page > 20)) {
+      setState({ kind: 'error', message: 'Enter a detail and a whole PDF page number from 1 to 20 for each item.' })
       return
     }
 
@@ -111,7 +113,11 @@ export default function CvProfileEditor({
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ expected_revision: expectedRevision, profile: revised }),
+        body: JSON.stringify({
+          expected_revision: expectedRevision,
+          profile: revised,
+          skills_reviewed: new FormData(event.currentTarget).get('skills_reviewed') === 'on',
+        }),
         cache: 'no-store',
         signal: controller.signal,
       })
@@ -156,6 +162,9 @@ export default function CvProfileEditor({
     <form className="space-y-3" aria-labelledby={headingId} onSubmit={save}>
       <h5 id={headingId} ref={heading} tabIndex={-1} className="font-medium">Edit CV details</h5>
       <p className="text-sm">Open the submitted PDF to check the detail and page number for each item.</p>
+      {reviewRequired && (
+        <p className="text-sm">Record skills supported by the PDF. Keep uncertain skills and contextual mentions in the profile for review without adding them to Skills.</p>
+      )}
 
       {sections.map(({ key, title, itemName, limit }) => (
         <fieldset key={key} disabled={busy} className="min-w-0 space-y-3 rounded-md border px-3 pb-3">
@@ -178,7 +187,7 @@ export default function CvProfileEditor({
                 <input
                   type="number"
                   min={1}
-                  max={10}
+                  max={20}
                   step={1}
                   required
                   className={inputClass}
@@ -207,6 +216,12 @@ export default function CvProfileEditor({
         </fieldset>
       ))}
 
+      {reviewRequired && (
+        <label className="flex items-start gap-2 text-sm">
+          <input name="skills_reviewed" type="checkbox" required disabled={busy} />
+          I checked the PDF and confirmed the recorded skills and their page references.
+        </label>
+      )}
       {(state.kind === 'error' || state.kind === 'conflict') && <p role="alert">{state.message}</p>}
       <div className="flex flex-wrap gap-2">
         <button

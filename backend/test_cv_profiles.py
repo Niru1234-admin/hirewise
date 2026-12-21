@@ -34,10 +34,10 @@ CORRECTED_PROFILE = {
     ],
 }
 CORRECTION = {"expected_revision": str(REVISION), "profile": CORRECTED_PROFILE}
-UNPROCESSED = (UPLOAD, "fictional/submitted.pdf", None, None, None, None, False)
-PARSED = (UPLOAD, "fictional/submitted.pdf", "parsed", PROFILE, None, REVISION, False)
+UNPROCESSED = (UPLOAD, "fictional/submitted.pdf", None, None, None, None, False, False)
+PARSED = (UPLOAD, "fictional/submitted.pdf", "parsed", PROFILE, None, REVISION, False, True)
 CORRECTED = (
-    UPLOAD, "fictional/submitted.pdf", "parsed", CORRECTED_PROFILE, None, NEXT_REVISION, True,
+    UPLOAD, "fictional/submitted.pdf", "parsed", CORRECTED_PROFILE, None, NEXT_REVISION, True, True,
 )
 
 
@@ -61,7 +61,7 @@ class CvExtractionTests(unittest.TestCase):
             request=httpx.Request("POST", "http://127.0.0.1:11434/api/chat"),
             json={
                 "done": True,
-                "message": {"content": json.dumps(PROFILE)},
+                "message": {"content": json.dumps({"items": ["Python"]})},
             },
         )
 
@@ -108,7 +108,7 @@ class CvProfileRouteTests(unittest.TestCase):
     def test_extraction_uses_submitted_upload_and_saves_the_profile(self):
         self.rows.side_effect = [
             UNPROCESSED,
-            ("parsed", PROFILE, None, REVISION, False),
+            ("parsed", PROFILE, None, REVISION, False, True),
         ]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF") as read_pdf,
@@ -150,7 +150,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [PARSED, CORRECTED[2:]]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF") as read_pdf,
-            patch("cv_profiles.read_cv_pages", return_value=["CV page one"]),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
             patch("cv_profiles.extract_cv") as extract,
         ):
             response = self.client.patch(URL, json=CORRECTION)
@@ -179,7 +179,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [PARSED, None, CORRECTED]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_pages", return_value=["CV page one"]),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
         ):
             response = self.client.patch(URL, json=CORRECTION)
 
@@ -193,7 +193,7 @@ class CvProfileRouteTests(unittest.TestCase):
         }
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_pages", return_value=["CV page one"]),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
             patch("cv_profiles.save_cv_correction") as save,
         ):
             response = self.client.patch(URL, json=change)
@@ -202,13 +202,47 @@ class CvProfileRouteTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "A cited page exceeds the PDF page count of 1.")
         save.assert_not_called()
 
-    def test_manual_review_profile_has_no_editable_revision(self):
+    def test_legacy_profile_needs_confirmation_before_correction(self):
+        legacy = (*PARSED[:-1], False)
+        self.rows.return_value = legacy
+        result = self.client.get(URL).json()
+        self.assertTrue(result["skills_review_required"])
+        self.assertEqual(result["profile"], PROFILE)
+        with patch("cv_profiles.read_candidate_cv_pdf") as read_pdf:
+            self.assertEqual(self.client.patch(URL, json=CORRECTION).status_code, 422)
+        read_pdf.assert_not_called()
+
+        self.rows.side_effect = [legacy, CORRECTED[2:]]
+        with (
+            patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
+        ):
+            response = self.client.patch(URL, json={**CORRECTION, "skills_reviewed": True})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["skills_review_required"])
+        self.assertEqual(response.json()["revision"], str(NEXT_REVISION))
+
+    def test_no_details_supports_manual_entry(self):
+        failed = (UPLOAD, "fictional/submitted.pdf", "needs_review", None, "no_details", REVISION, False, False)
+        self.rows.side_effect = [failed, failed, CORRECTED[2:]]
+        result = self.client.get(URL).json()
+        self.assertTrue(result["skills_review_required"])
+        self.assertEqual(result["revision"], str(REVISION))
+        self.assertIsNone(result["profile"])
+        with (
+            patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
+            patch("cv_profiles.read_cv_page_count", return_value=1),
+        ):
+            response = self.client.patch(URL, json={**CORRECTION, "skills_reviewed": True})
+        self.assertEqual(response.status_code, 200)
+
+    def test_unusable_profile_has_no_editable_revision(self):
         self.rows.return_value = (
-            UPLOAD, "fictional/submitted.pdf", "needs_review", None, "no_text", REVISION, False,
+            UPLOAD, "fictional/submitted.pdf", "needs_review", None, "limits_exceeded", REVISION, False, False,
         )
         result = self.client.get(URL).json()
         self.assertEqual(result["status"], "needs_review")
-        self.assertEqual(result["review_reason"], "no_text")
+        self.assertEqual(result["review_reason"], "limits_exceeded")
         self.assertIsNone(result["revision"])
 
         with patch("cv_profiles.read_candidate_cv_pdf") as read_pdf:

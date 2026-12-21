@@ -85,6 +85,15 @@ class CriteriaApprovalTests(unittest.TestCase):
             "approval": None,
         })
 
+    def test_approval_rejects_existing_draft_with_equivalent_aliases(self):
+        duplicate = [
+            {"name": "Kubernetes", "priority": "must_have", "source_excerpt": ""},
+            {"name": "K8s", "priority": "nice_to_have", "source_excerpt": ""},
+        ]
+        self.query_results((DESCRIPTION,), (DRAFT_ID, SKILLS, duplicate, 2))
+        self.assertEqual(self.approve().status_code, 422)
+        self.assertEqual(self.connection.execute.call_count, 2)
+
     def test_first_approval_copies_effective_skills_and_records_recruiter(self):
         self.query_results((DESCRIPTION,), EDITED_ROW, None, VERSION_ONE)
         response = self.approve()

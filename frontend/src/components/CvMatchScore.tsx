@@ -12,7 +12,7 @@ type MatchResult =
       total_weight: number
     })
   | { status: 'not_scored'; cv_revision: string }
-  | { status: 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
+  | { status: 'profile_unavailable' | 'skills_review_required' | 'no_approved_criteria' | 'unsupported_criteria' }
 
 type ViewState =
   | { kind: 'pending'; method: Method }
@@ -22,8 +22,9 @@ type ViewState =
 
 const messages = {
   profile_unavailable: 'A parsed CV profile is required before scoring.',
+  skills_review_required: 'Review and confirm the recorded CV skills before calculating coverage.',
   no_approved_criteria: 'Approve the vacancy criteria before calculating a score.',
-  unsupported_criteria: 'The approved criteria contain a skill that needs a supported mapping.',
+  unsupported_criteria: 'Edit and reapprove the criteria. Use distinct job-related skills, without duplicate aliases or personal attributes.',
 }
 
 const buttonClass = 'rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2'
@@ -120,7 +121,12 @@ export default function CvMatchScore({
             </p>
             <p className="text-sm">
               {state.result.matched_weight} of {state.result.total_weight} weighted points supported.
-              {' '}Missing evidence does not establish that a candidate lacks a skill.
+              {' '}Must-have skills count for 2 points and nice-to-have skills count for 1.
+              Coverage is the percentage of approved points supported by recorded evidence.
+            </p>
+            <p className="text-sm">
+              Review the recorded skills against the original CV and assess suitability independently.
+              Missing evidence does not establish that a candidate lacks a skill.
             </p>
             <p className="text-sm">Approved criteria version {state.result.criteria_version}</p>
             {state.result.cv_revision === revision && (
@@ -139,13 +145,16 @@ export default function CvMatchScore({
             )}
           </>
         ) : state.result.status === 'not_scored' ? (
-          <button
-            type="button"
-            className={buttonClass + ' staff-button--primary'}
-            onClick={() => startRequest('POST')}
-          >
-            Calculate match score
-          </button>
+          <>
+            <p role="status">Coverage has yet to be calculated for these versions.</p>
+            <button
+              type="button"
+              className={buttonClass + ' staff-button--primary'}
+              onClick={() => startRequest('POST')}
+            >
+              Calculate match score
+            </button>
+          </>
         ) : (
           <p role="status">{messages[state.result.status]}</p>
         )

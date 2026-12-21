@@ -1,5 +1,5 @@
-﻿import AiTransparencyNotice from './AiTransparencyNotice'
-import ApplicationForm from './ApplicationForm'
+import AiTransparencyNotice from './AiTransparencyNotice'
+import ApplicationForm, { type CandidateName } from './ApplicationForm'
 import { CandidateBackLink, CandidateDate, CandidatePageError, CandidatePageHeading } from './CandidatePageParts'
 import { candidatePages, vacancyPath } from './candidateRoutes'
 import { useCandidateResource } from './useCandidateResource'
@@ -12,7 +12,11 @@ type Vacancy = {
   status: 'open' | 'closed'
 }
 
-export default function VacancyDetail({ id, accessToken }: { id: string; accessToken: string }) {
+export default function VacancyDetail({ id, accessToken, candidateName }: {
+  id: string
+  accessToken: string
+  candidateName: CandidateName
+}) {
   const { state, retry } = useCandidateResource<Vacancy>('/api/vacancies/' + encodeURIComponent(id), accessToken)
   const detailsHref = vacancyPath(id)
   const applying = new URLSearchParams(window.location.search).get('apply') === '1'
@@ -30,7 +34,7 @@ export default function VacancyDetail({ id, accessToken }: { id: string; accessT
       </>}
       {state.kind === 'ready' && (applying && state.data.status === 'open' ? (
         <ApplicationForm key={id} vacancyId={id} vacancyTitle={state.data.title}
-          accessToken={accessToken} onVacancyUnavailable={retry} />
+          accessToken={accessToken} candidateName={candidateName} onVacancyUnavailable={retry} />
       ) : (
         <>
           <CandidateBackLink href={candidatePages.jobs}>Jobs</CandidateBackLink>

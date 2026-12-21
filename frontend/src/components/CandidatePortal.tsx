@@ -27,7 +27,11 @@ function getCandidateName(user: User) {
   const parts = name ? name.split(/\s+/) : []
   const initials = (parts.length > 1 ? [parts[0], parts[parts.length - 1]] : parts)
     .map(part => Array.from(part)[0]).join('').toLocaleUpperCase()
-  return { name, firstName: preferred ? parts[0] : first?.trim() || parts[0], initials }
+  const applicationName = {
+    firstName: first?.trim().slice(0, 100) ?? '',
+    lastName: last?.trim().slice(0, 100) ?? '',
+  }
+  return { name, firstName: preferred ? parts[0] : applicationName.firstName || parts[0], initials, applicationName }
 }
 
 function resolvePage(vacancyId?: string): CandidatePage {
@@ -43,7 +47,7 @@ export default function CandidatePortal({ session, vacancyId }: { session: Sessi
   const [logoutError, setLogoutError] = useState('')
   const accessToken = session.access_token
   const page = resolvePage(vacancyId)
-  const { name, firstName, initials } = getCandidateName(session.user)
+  const { name, firstName, initials, applicationName } = getCandidateName(session.user)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -102,7 +106,7 @@ export default function CandidatePortal({ session, vacancyId }: { session: Sessi
       )}
       {account.status === 'ready' && (
         vacancyId ? (
-          <VacancyDetail key={vacancyId} id={vacancyId} accessToken={accessToken} />
+          <VacancyDetail key={vacancyId} id={vacancyId} accessToken={accessToken} candidateName={applicationName} />
         ) : page === 'dashboard' ? <CandidateDashboardHome firstName={firstName} />
           : page === 'applications' ? <MyApplications accessToken={accessToken} />
           : page === 'settings' ? <CandidateSettings displayName={name} email={account.email} />

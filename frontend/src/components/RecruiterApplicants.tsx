@@ -332,7 +332,7 @@ function ApplicantList({ vacancyControl, ...props }: ApplicantListProps) {
             <select ref={sortControl} value={rankByMatch ? 'match' : 'recent'}
               onChange={event => setRankByMatch(event.target.value === 'match')}>
               <option value="recent">Newest first</option>
-              <option value="match">CV match score</option>
+              <option value="match">CV skill evidence coverage</option>
             </select>
           </label>}
           reviewControl={<label className="staff-check">
@@ -439,6 +439,9 @@ function ApplicantListResults({
         <h2>Applicants · {visibleApplicants.length} of {state.data.length}</h2>
         {rankByMatch && <button type="button" className="staff-link" onClick={retry}>Refresh ranking</button>}
       </header>
+      {rankByMatch && (
+        <p className="text-sm">Ordered by documented skill coverage. Recruiters assess suitability and make hiring decisions.</p>
+      )}
       {visibleApplicants.length === 0 ? (
         <p role="status">{manualReviewOnly ? 'No matching applications need manual CV review.'
           : filterQuery ? 'No applications match these filters.' : 'No applications for this vacancy yet.'}</p>
@@ -447,7 +450,7 @@ function ApplicantListResults({
           <thead><tr>
             <th scope="col">Candidate</th>
             <th scope="col">Stage</th>
-            <th scope="col" aria-sort={rankByMatch ? 'descending' : undefined}>CV match</th>
+            <th scope="col" aria-sort={rankByMatch ? 'descending' : undefined}>CV skill evidence coverage</th>
             <th scope="col">Review</th>
             <th scope="col">Action</th>
           </tr></thead>

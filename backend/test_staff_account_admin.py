@@ -25,16 +25,17 @@ class MemoryDatabase:
         self.users = {ADMIN: 'admin@example.com', WORKER: 'worker@example.com', CANDIDATE: 'candidate@example.com'}
         self.roles = {ADMIN: 'admin', WORKER: 'interviewer'}
         self.directory = {ADMIN: ('Admin', 'admin', 1), WORKER: ('Worker', 'interviewer', 1)}
+        self.audit = []
         self.fail_on = None
         self.safe_deactivation = True
 
     @contextmanager
     def transaction(self):
-        previous = deepcopy((self.roles, self.directory))
+        previous = deepcopy((self.roles, self.directory, self.audit))
         try:
             yield
         except Exception:
-            self.roles, self.directory = previous
+            self.roles, self.directory, self.audit = previous
             raise
 
     def row(self, uid):
@@ -75,6 +76,8 @@ class MemoryDatabase:
             if self.safe_deactivation:
                 del self.roles[params[0]]
                 row = (params[0],)
+        elif sql == api.INSERT_AUDIT_EVENT:
+            self.audit.append(params)
         elif sql == api.SAVE_DIRECTORY:
             uid, name, role, _, _inactive = params
             self.directory[uid] = (name, role, self.directory.get(uid, ('', role, 0))[2]+1)
@@ -137,6 +140,7 @@ class StaffAdminTests(TestCase):
         self.assertEqual(r.json()['role'], 'management')
         self.assertTrue(r.json()['active'])
         self.assertEqual(self.db.roles[NEW], 'management')
+        self.assertEqual(self.db.audit, [(ADMIN, NEW, 'created', None, 'management')])
         self.assertNotIn(self.payload['password'], r.text)
 
     def test_existing_candidate_cannot_be_promoted_by_create(self):
@@ -156,6 +160,7 @@ class StaffAdminTests(TestCase):
         r = self.client.patch(f'{BASE}/{WORKER}', json={'display_name':'Renamed', 'role':'management', **self.snapshot()})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()['revision'], 2)
+        self.assertEqual(self.db.audit, [(ADMIN, WORKER, 'updated', 'interviewer', 'management')])
         self.actor = WORKER
         self.assertEqual(self.client.get('/api/staff/access/interviewer').status_code, 403)
         self.assertEqual(self.client.get('/api/staff/access/management').status_code, 200)
@@ -167,6 +172,7 @@ class StaffAdminTests(TestCase):
         self.assertIn(WORKER, self.db.users)
         self.assertIn(WORKER, self.db.directory)
         self.assertNotIn(WORKER, self.db.roles)
+        self.assertEqual(self.db.audit, [(ADMIN, WORKER, 'deactivated', 'interviewer', None)])
         self.assertEqual(self.client.post(f'{BASE}/{WORKER}/deactivate', json=self.snapshot()).status_code, 409)
         self.actor = WORKER
         self.assertEqual(self.client.get('/api/staff/access/interviewer').status_code, 403)
@@ -198,6 +204,16 @@ class StaffAdminTests(TestCase):
         self.assertIn(NEW, self.db.users)
         self.assertNotIn(NEW, self.db.roles)
         self.assertNotIn(NEW, self.db.directory)
+
+    def test_audit_failure_rolls_back_a_permission_change(self):
+        self.db.fail_on = api.INSERT_AUDIT_EVENT
+        response = self.client.patch(f'{BASE}/{WORKER}', json={
+            'display_name': 'Renamed', 'role': 'management', **self.snapshot(),
+        })
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.db.roles[WORKER], 'interviewer')
+        self.assertEqual(self.db.directory[WORKER], ('Worker', 'interviewer', 1))
+        self.assertEqual(self.db.audit, [])
 
     def test_auth_provider_failure_grants_nothing(self):
         self.provider.side_effect = api.fail(503, 'Auth unavailable.')
@@ -231,6 +247,21 @@ class AuthProviderTests(TestCase):
         self.assertTrue(kwargs['json']['email_confirm'])
         self.assertNotIn('role', kwargs['json'])
         self.assertFalse(kwargs['follow_redirects'])
+
+    @patch.object(api.httpx, 'post')
+    def test_provider_only_allows_hosted_supabase_and_explicit_loopback(self, post):
+        post.return_value = httpx.Response(200, json={'id': str(NEW), 'email': 'test@example.com'})
+        with patch.dict('os.environ', {'SUPABASE_URL': 'http://127.0.0.1:54321'}):
+            self.assertEqual(api.create_auth_user(self.fields), NEW)
+        self.assertEqual(post.call_args.args[0], 'http://127.0.0.1:54321/auth/v1/admin/users')
+        self.assertFalse(post.call_args.kwargs['trust_env'])
+        post.reset_mock()
+        for url in ('http://10.0.0.2:54321', 'https://not-supabase.example.com', 'http://127.0.0.1:54321/path'):
+            with self.subTest(url=url), patch.dict('os.environ', {'SUPABASE_URL': url}):
+                with self.assertRaises(api.HTTPException) as caught:
+                    api.create_auth_user(self.fields)
+                self.assertEqual(caught.exception.status_code, 503)
+        post.assert_not_called()
 
     @patch.object(api.httpx, 'post')
     def test_provider_disabled(self, post):
