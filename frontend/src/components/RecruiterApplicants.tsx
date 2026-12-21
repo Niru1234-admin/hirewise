@@ -348,7 +348,7 @@ function ApplicantList({ refreshRanking, ...props }: ApplicantListProps & { refr
                 onChange={event => setRankByMatch(event.target.value === 'match')}
               >
                 <option value="recent">Newest first</option>
-                <option value="match">CV match score</option>
+                <option value="match">CV skill evidence coverage</option>
               </select>
             </label>
             {rankByMatch && (
@@ -361,6 +361,12 @@ function ApplicantList({ refreshRanking, ...props }: ApplicantListProps & { refr
               </button>
             )}
           </div>
+          {rankByMatch && (
+            <p className="text-sm">
+              This order reflects documented skill coverage. Recruiters assess suitability and make hiring decisions.
+              Applicants without a current score remain visible.
+            </p>
+          )}
           <ApplicantFiltersForm
             onApply={query => setAppliedFilters(current => ({ query, revision: current.revision + 1 }))}
             onClear={() => {
@@ -502,7 +508,7 @@ function ApplicantListResults({
                 <th scope="col" className="px-2 py-2">Submitted (Sri Lanka time)</th>
                 <th scope="col" className="px-2 py-2">Status</th>
                 {rankByMatch && (
-                  <th scope="col" aria-sort="descending" className="px-2 py-2">CV match score</th>
+                  <th scope="col" aria-sort="descending" className="px-2 py-2">CV skill evidence coverage</th>
                 )}
               </tr>
             </thead>

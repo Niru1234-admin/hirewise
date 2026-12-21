@@ -9,10 +9,10 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from account import Account
 from cv_match_scores import MatchKey, match_transaction, read_match_inputs, read_stored_match
-from cv_match_scoring import WEIGHTS, recorded_skill_keys
+from cv_match_scoring import WEIGHTS
 from cv_profiles import PRIVATE_HEADERS, ExtractedCv
+from skill_matching import canonical_skill_key, is_skill_heading, mentions_skill, recorded_skill_keys
 from staff import require_recruiter
-from vacancy_criteria import normalized_text
 
 router = APIRouter(
     prefix="/api/staff/recruiter/vacancies/{vacancy_id}/applicants/{application_id}"
@@ -103,12 +103,23 @@ def evidence_rows(result: dict, stored_profile: dict, reviews: dict) -> list[dic
         for key in recorded_skill_keys(skill.text):
             references.setdefault(key, set()).add((skill.page, skill.text))
 
+    context_entries = [
+        (entry, recorded_skill_keys(entry.text))
+        for entry in profile.experience
+        if not is_skill_heading(entry.text)
+    ]
     evidence = []
     for item in result["evidence"]:
         weight = WEIGHTS[item["priority"]]
         review = reviews.get(item["criterion"]) if item["status"] == "missing_evidence" else None
         matched = item["status"] == "supported"
-        recorded = references.get(normalized_text(item["criterion"]), ())
+        key_name = canonical_skill_key(item["criterion"])
+        recorded = references.get(key_name, ())
+        context = sorted({
+            (entry.page, entry.text)
+            for entry, bare_labels in context_entries
+            if key_name not in bare_labels and mentions_skill(entry.text, key_name)
+        })
         evidence.append({
             **item,
             "status": "confirmed_gap" if review else item["status"],
@@ -118,6 +129,10 @@ def evidence_rows(result: dict, stored_profile: dict, reviews: dict) -> list[dic
                 {"page": page, "text": text}
                 for page, text in sorted(recorded) if matched and page in item["pages"]
             ],
+            "context_references": [
+                {"page": page, "text": text} for page, text in context[:5]
+            ],
+            "more_context_references": len(context) > 5,
             "gap_review": review,
         })
     return evidence

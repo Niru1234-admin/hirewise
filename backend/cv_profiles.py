@@ -9,13 +9,17 @@ import httpx
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints
 
 from account import Account
 from cv_uploads import db_connection, read_candidate_cv_pdf
 from cv_documents import (
     CvNeedsReview, CvProcessingUnavailable, ReviewReason, MAX_PAGES,
     normalize_text, read_cv_pages, read_cv_page_count,
+)
+from skill_matching import (
+    canonical_skill_key, explicit_skill_labels, mentions_skill, recorded_skill_labels,
+    uncertain_skill_statement,
 )
 from staff import require_recruiter
 
@@ -24,6 +28,7 @@ router = APIRouter(
 )
 logger = logging.getLogger(__name__)
 PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
+MANUAL_ENTRY_REASONS = ("no_details", "unverified_details", "no_text")
 
 MODEL = "qwen3:4b"
 # Keep the original local model and context; use smaller bounded requests.
@@ -42,9 +47,9 @@ CATEGORY_LIMITS = {
 }
 CATEGORY_PROMPTS = {
     "skills": (
-        "SKILLS: Extract every explicitly named skill, ability, tool, language or "
-        "technology, including those mentioned in work or projects. Return separate "
-        "skill names. Do not infer skills from roles or qualifications."
+        "SKILLS: Return separate, complete skill labels listed in an explicit skills, "
+        "competencies, expertise, technologies or frameworks section. Preserve original wording. "
+        "Omit negated or uncertain details and mentions from work, projects or qualifications."
     ),
     "qualifications": (
         "QUALIFICATIONS: Extract every explicitly stated degree, diploma, professional "
@@ -84,6 +89,7 @@ class ExtractedCv(BaseModel):
     skills: list[ExtractedItem] = Field(max_length=MAX_SKILLS)
     qualifications: list[ExtractedItem] = Field(max_length=MAX_QUALIFICATIONS)
     experience: list[ExtractedItem] = Field(max_length=MAX_EXPERIENCE)
+    _skills_verified: bool = PrivateAttr(default=False)
 
 
 class ChunkQuotes(BaseModel):
@@ -102,6 +108,7 @@ class CvProfileResult(BaseModel):
     review_reason: ReviewReason | None = None
     revision: UUID | None = None
     recruiter_corrected: bool = False
+    skills_review_required: bool = False
 
 
 class CvCorrectionRequest(BaseModel):
@@ -109,6 +116,7 @@ class CvCorrectionRequest(BaseModel):
 
     expected_revision: UUID
     profile: ExtractedCv
+    skills_reviewed: bool = False
 
 
 def profile_response(
@@ -117,13 +125,16 @@ def profile_response(
     reason: ReviewReason | None,
     revision: UUID | None,
     recruiter_corrected: bool,
+    skills_verified: bool,
 ) -> CvProfileResult:
+    manual_entry = status == "needs_review" and reason in MANUAL_ENTRY_REASONS
     return CvProfileResult(
         status=status or "not_started",
         profile=profile,
         review_reason=reason,
-        revision=revision if status == "parsed" else None,
+        revision=revision if status == "parsed" or manual_entry else None,
         recruiter_corrected=recruiter_corrected,
+        skills_review_required=manual_entry or (status == "parsed" and not skills_verified),
     )
 
 
@@ -224,6 +235,12 @@ def extract_cv(pdf: bytes) -> ExtractedCv:
         deadline = time.monotonic() + PROCESSING_BUDGET_SECONDS
         pages = read_cv_pages(pdf, deadline=deadline)
         chunks = split_cv_pages(pages)
+        direct_skills = [explicit_skill_labels(page) for page in pages]
+        uncertain_lines = {
+            line for page in pages for line in page.splitlines() if uncertain_skill_statement(line)
+        }
+        covered = [set() for _ in pages]
+        skipped_skill = False
         limits = CATEGORY_LIMITS
         merged = {key: [] for key in limits}
         seen = {key: set() for key in limits}
@@ -249,6 +266,19 @@ def extract_cv(pdf: bytes) -> ExtractedCv:
                         or not _quoted_in(item.text, pages[source_page - 1])
                     ):
                         raise CvNeedsReview("unverified_details")
+                    if key == "skills":
+                        labels = recorded_skill_labels(item.text)
+                        if (
+                            not labels
+                            or not direct_skills[source_page - 1].issuperset(labels)
+                            or any(
+                                mentions_skill(line, canonical_skill_key(label))
+                                for label in labels for line in uncertain_lines
+                            )
+                        ):
+                            skipped_skill = True
+                            continue
+                        covered[source_page - 1].update(labels)
                     identity = (normalize_text(item.text).casefold(), source_page)
                     if identity not in seen[key]:
                         seen[key].add(identity)
@@ -259,7 +289,9 @@ def extract_cv(pdf: bytes) -> ExtractedCv:
                         raise CvNeedsReview("limits_exceeded")
         if not any(merged.values()):
             raise CvNeedsReview("no_details")
-        return ExtractedCv(**merged)
+        profile = ExtractedCv(**merged)
+        profile._skills_verified = bool(profile.skills) and not skipped_skill and direct_skills == covered
+        return profile
     finally:
         _processing_slot.release()
 
@@ -269,7 +301,8 @@ def read_cv_source(connection, recruiter_id: UUID, vacancy_id: UUID, application
         """
         select application.upload_id, upload.storage_key,
                saved.status, coalesce(saved.recruiter_profile, saved.profile),
-               saved.review_reason, saved.revision, saved.recruiter_profile is not null
+               saved.review_reason, saved.revision, saved.recruiter_profile is not null,
+               coalesce(saved.skills_verified, false)
         from hirewise.recruiter_vacancy_assignments as assignment
         join hirewise.staff_roles as staff
           on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
@@ -314,8 +347,8 @@ def save_cv_profile(
     return connection.execute(
         """
         insert into hirewise.application_cv_profiles as saved
-            (application_id, upload_id, status, profile, review_reason)
-        select application.id, application.upload_id, %s, %s, %s
+            (application_id, upload_id, status, profile, review_reason, skills_verified)
+        select application.id, application.upload_id, %s, %s, %s, %s
         from hirewise.recruiter_vacancy_assignments as assignment
         join hirewise.staff_roles as staff
           on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
@@ -332,14 +365,16 @@ def save_cv_profile(
             status = excluded.status,
             profile = excluded.profile,
             review_reason = excluded.review_reason,
+            skills_verified = excluded.skills_verified,
             recruiter_profile = null,
             revision = excluded.revision,
             saved_at = now()
         where saved.upload_id <> excluded.upload_id
-        returning status, profile, review_reason, revision, false
+        returning status, profile, review_reason, revision, false, skills_verified
         """,
         (
             result.status, profile, result.review_reason,
+            result.profile is not None and result.profile._skills_verified,
             recruiter_id, vacancy_id, application_id, upload_id,
         ),
     ).fetchone()
@@ -376,6 +411,7 @@ def retry_cv_profile(
         set status = %s,
             profile = %s,
             review_reason = %s,
+            skills_verified = %s,
             revision = gen_random_uuid(),
             saved_at = now()
         from assigned_application as application
@@ -385,11 +421,13 @@ def retry_cv_profile(
           and saved.recruiter_profile is null
           and saved.revision = %s
         returning saved.status, saved.profile, saved.review_reason,
-                  saved.revision, false
+                  saved.revision, false, saved.skills_verified
         """,
         (
             recruiter_id, vacancy_id, application_id, upload_id,
-            result.status, profile, result.review_reason, expected_revision,
+            result.status, profile, result.review_reason,
+            result.profile is not None and result.profile._skills_verified,
+            expected_revision,
         ),
     ).fetchone()
 
@@ -494,14 +532,18 @@ def save_cv_correction(
         )
         update hirewise.application_cv_profiles as saved
         set recruiter_profile = %s,
+            profile = coalesce(saved.profile, '{"skills":[],"qualifications":[],"experience":[]}'::jsonb),
+            status = 'parsed',
+            review_reason = null,
+            skills_verified = true,
             revision = gen_random_uuid()
         from assigned_application as application
         where saved.application_id = application.id
           and saved.upload_id = application.upload_id
-          and saved.status = 'parsed'
+          and (saved.status = 'parsed' or saved.review_reason = any(%s))
           and saved.revision = %s
         returning saved.status, saved.recruiter_profile, saved.review_reason,
-                  saved.revision, true
+                  saved.revision, true, saved.skills_verified
         """,
         (
             recruiter_id,
@@ -509,6 +551,7 @@ def save_cv_correction(
             application_id,
             upload_id,
             Jsonb(change.profile.model_dump(mode="json")),
+            list(MANUAL_ENTRY_REASONS),
             change.expected_revision,
         ),
     ).fetchone()
@@ -524,11 +567,17 @@ def update_cv_profile(
 ) -> CvProfileResult:
     response.headers.update(PRIVATE_HEADERS)
     row = load_cv_source(recruiter.id, vacancy_id, application_id)
-    upload_id, storage_key, status, _, _, revision, _ = row
+    upload_id, storage_key, status, _, reason, revision, _, skills_verified = row
+    manual_entry = status == "needs_review" and reason in MANUAL_ENTRY_REASONS
 
-    if status != "parsed" or revision != change.expected_revision:
+    if (status != "parsed" and not manual_entry) or revision != change.expected_revision:
         raise HTTPException(
             409, "The CV profile changed. Load the latest profile.", headers=PRIVATE_HEADERS
+        )
+
+    if not skills_verified and not change.skills_reviewed:
+        raise HTTPException(
+            422, "Review the submitted CV and confirm the recorded skills.", headers=PRIVATE_HEADERS
         )
 
     try:

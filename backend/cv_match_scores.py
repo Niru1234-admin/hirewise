@@ -47,7 +47,9 @@ INSERT_MATCH_SQL = """
 
 
 MatchKey = tuple[UUID, UUID, UUID, str]
-UnavailableStatus = Literal["profile_unavailable", "no_approved_criteria", "unsupported_criteria"]
+UnavailableStatus = Literal[
+    "profile_unavailable", "skills_review_required", "no_approved_criteria", "unsupported_criteria"
+]
 
 
 @dataclass(frozen=True)
@@ -100,9 +102,11 @@ def read_match_inputs(
     if source is None:
         raise HTTPException(404, "Application not found.", headers=PRIVATE_HEADERS)
 
-    _, _, status, profile, _, cv_revision, _ = source
+    _, _, status, profile, _, cv_revision, _, skills_verified = source
     if status != "parsed" or profile is None or cv_revision is None:
         return "profile_unavailable"
+    if not skills_verified:
+        return "skills_review_required"
 
     approval = read_approved_criteria(connection, recruiter_id, vacancy_id)
     if approval is None:

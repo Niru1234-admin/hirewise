@@ -138,8 +138,26 @@ class CvMatchRankingTests(unittest.TestCase):
         self.assertEqual(row["criteria_version"], 2)
         self.assertIsNone(row["match_rank"])
 
+    def test_old_score_is_hidden_while_skill_verification_is_pending(self):
+        self.applicants = [applicant(101, 100, needs_review=True), applicant(102, 50)]
+        scored, pending = self.get_rows()
+        self.assertEqual(scored["match_rank"], 1)
+        self.assertEqual(pending["match_status"], "skills_review_required")
+        self.assertTrue(pending["cv_needs_review"])
+        self.assertIsNone(pending["match_score"])
+        self.assertIsNone(pending["match_rank"])
+
+    def test_open_vocabulary_approved_criteria_can_display_current_scores(self):
+        criteria = [{"name": "Figma", "priority": "must_have", "source_excerpt": ""}]
+        self.draft = (DRAFT, criteria, None, 1)
+        self.approval = (APPROVAL, 1, DRAFT, 1, SUBMITTED, criteria)
+        self.applicants = [applicant(101, 100), applicant(102)]
+        scored, unscored = self.get_rows()
+        self.assertEqual((scored["match_status"], scored["match_score"]), ("ready", 100))
+        self.assertEqual(unscored["match_status"], "not_scored")
+
     def test_unsupported_approved_criteria(self):
-        criteria = [{"name": "Kubernetes", "priority": "must_have", "source_excerpt": ""}]
+        criteria = [{"name": "Gender", "priority": "must_have", "source_excerpt": ""}]
         self.draft = (DRAFT, criteria, None, 1)
         self.approval = (APPROVAL, 1, DRAFT, 1, SUBMITTED, criteria)
         self.expected_approval = None

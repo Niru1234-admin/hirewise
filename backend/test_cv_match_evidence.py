@@ -59,7 +59,7 @@ class MatchEvidenceTests(unittest.TestCase):
             f"{APPLICATION}/cv-profile/match-score"
         )
         self.path = self.score_path + "/evidence"
-        self.source = (UPLOAD, "fictional.pdf", "parsed", PROFILE, None, CV_REVISION, True)
+        self.source = (UPLOAD, "fictional.pdf", "parsed", PROFILE, None, CV_REVISION, True, True)
         self.draft = (DRAFT, CRITERIA, None, 4)
         self.approval = (APPROVAL, 3, DRAFT, 4, PROCESSED_AT, CRITERIA)
         criteria = supported_criteria([SavedSkill(**item) for item in CRITERIA])
@@ -139,6 +139,30 @@ class MatchEvidenceTests(unittest.TestCase):
         self.assertIsNone(docker["gap_review"])
         self.assertEqual(self.writes, 0)
 
+    def test_unverified_profile_hides_existing_evidence(self):
+        self.source = (*self.source[:-1], False)
+        self.assertEqual(self.client.get(self.path).json(), {"status": "skills_review_required"})
+        self.assertEqual(self.patch_review().status_code, 409)
+        self.assertEqual(self.writes, 0)
+
+    def test_project_mentions_are_unscored_and_page_referenced(self):
+        profile = {**PROFILE, "experience": [
+            {"text": "Built a deployment using Docker.", "page": 2},
+            {"text": "No experience with Docker yet.", "page": 3},
+            {"text": "Dockerfile maintenance", "page": 4},
+            {"text": "Docker", "page": 4},
+            {"text": "Technical Skills: Docker", "page": 4},
+        ]}
+        self.source = (UPLOAD, "fictional.pdf", "parsed", profile, None, CV_REVISION, True, True)
+        row = self.rows(self.client.get(self.path))["Docker"]
+        self.assertEqual(row["status"], "missing_evidence")
+        self.assertEqual(row["matched_weight"], 0)
+        self.assertEqual(row["context_references"], [
+            {"page": 2, "text": "Built a deployment using Docker."},
+            {"page": 3, "text": "No experience with Docker yet."},
+        ])
+        self.assertEqual(self.client.get(self.score_path).json()["score"], 83)
+
     def test_confirmation_persists_separately_from_the_score_and_replays(self):
         before = self.client.get(self.score_path).json()
         confirmed = self.rows(self.patch_review())["Docker"]
@@ -177,7 +201,7 @@ class MatchEvidenceTests(unittest.TestCase):
     def test_new_cv_revision_does_not_inherit_old_gap_review(self):
         self.rows(self.patch_review())
         revision = uuid4()
-        self.source = (UPLOAD, "fictional.pdf", "parsed", PROFILE, None, revision, True)
+        self.source = (UPLOAD, "fictional.pdf", "parsed", PROFILE, None, revision, True, True)
         self.assertEqual(self.client.get(self.path).json()["status"], "not_scored")
         self.scores[(APPLICATION, revision, APPROVAL, SCORER_VERSION)] = self.result
         self.assertEqual(self.rows(self.client.get(self.path))["Docker"]["status"], "missing_evidence")
@@ -211,7 +235,7 @@ class MatchEvidenceTests(unittest.TestCase):
         self.assertEqual(self.writes, 0)
 
     def test_unparsed_profile_has_no_score_evidence(self):
-        self.source = (UPLOAD, "fictional.pdf", "needs_review", None, "no_text", None, False)
+        self.source = (UPLOAD, "fictional.pdf", "needs_review", None, "no_text", None, False, False)
         self.assertEqual(self.client.get(self.path).json(), {"status": "profile_unavailable"})
         self.assertEqual(self.patch_review().status_code, 409)
 

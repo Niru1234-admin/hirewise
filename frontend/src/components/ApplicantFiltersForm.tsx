@@ -47,7 +47,7 @@ export default function ApplicantFiltersForm({ onApply, onClear }: ApplicantFilt
           </select>
         </label>
         <label className="min-w-0 space-y-1 text-sm font-medium">
-          <span className="block">CV skill</span>
+          <span className="block">Verified CV skill</span>
           <input name="skill" type="search" maxLength={100} placeholder="Python" className={fieldClass} />
         </label>
       </div>

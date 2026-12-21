@@ -25,6 +25,7 @@ export type ProfileResponse = {
   review_reason: keyof typeof reviewMessages | null
   revision: string | null
   recruiter_corrected: boolean
+  skills_review_required: boolean
 }
 
 type RequestMethod = 'GET' | 'POST'
@@ -34,6 +35,8 @@ type ProfileResult =
   | { kind: 'error'; message: string; method: RequestMethod }
 
 type ProfileState = ProfileResult | { kind: 'loading' | 'extracting' }
+
+const emptyProfile: ExtractedCv = { skills: [], qualifications: [], experience: [] }
 
 const categories = [
   { key: 'skills', label: 'Skills' },
@@ -187,12 +190,17 @@ export default function CvProfile({
         </button>
       )}
 
-      {data?.status === 'needs_review' && (
+      {data?.status === 'needs_review' && !editing && (
         <div className="space-y-2">
           <p role="status">
             <strong>Manual review needed.</strong>{' '}
             {data.review_reason && reviewMessages[data.review_reason]} Open the submitted CV.
           </p>
+          {data.skills_review_required && data.revision && (
+            <button type="button" className={buttonClass} onClick={() => setEditing(true)}>
+              Enter CV details from the PDF
+            </button>
+          )}
           {data.review_reason !== 'instruction_like_text' && data.review_reason !== 'unreadable_pdf' && (
             <button type="button" className={buttonClass} onClick={() => startRequest('POST')}>
               Retry CV extraction
@@ -201,12 +209,13 @@ export default function CvProfile({
         </div>
       )}
 
-      {data?.status === 'parsed' && profile && editing && data.revision && (
+      {editing && data?.revision && (
         <CvProfileEditor
           path={path}
           accessToken={accessToken}
-          profile={profile}
+          profile={profile ?? emptyProfile}
           revision={data.revision}
+          reviewRequired={data.skills_review_required}
           onSave={applyCorrection}
           onCancel={() => setEditing(false)}
           onReload={reloadProfile}
@@ -216,7 +225,9 @@ export default function CvProfile({
       {data?.status === 'parsed' && profile && !editing && (
         <div className="space-y-3">
           <p className="text-sm text-slate-600">
-            Verify extracted details against the submitted PDF, particularly when a CV is scanned.
+            {data.skills_review_required
+              ? 'Skill verification needed. Check the submitted PDF for unsupported or omitted skills, then confirm the recorded skills.'
+              : 'Verify extracted details against the submitted PDF, particularly when a CV is scanned.'}
           </p>
           {categories.map(({ key, label }) => (
             <div key={key}>
@@ -248,7 +259,7 @@ export default function CvProfile({
                 setEditing(true)
               }}
             >
-              Edit CV details
+              {data.skills_review_required ? 'Review CV skills' : 'Edit CV details'}
             </button>
           )}
         </div>

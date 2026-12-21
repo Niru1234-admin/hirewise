@@ -74,8 +74,16 @@ class ApplicantFiltersTests(unittest.TestCase):
         [row] = response.json()
         self.assertEqual(row["candidate_name"], "Exact skill")
         self.assertEqual(set(row), {"application_id", "candidate_name", "submitted_at", "status", "cv_needs_review"})
-        self.assertIn("coalesce(profile.recruiter_profile, profile.profile)", self.regular_db.execute.call_args.args[0])
+        sql = self.regular_db.execute.call_args.args[0]
+        self.assertIn("coalesce(profile.recruiter_profile, profile.profile)", sql)
+        self.assertIn("and profile.skills_verified", sql)
         self.assertIn("no-store", response.headers["cache-control"])
+
+    def test_skill_filter_uses_the_same_alias_and_negation_rules_as_scoring(self):
+        filters = read_applicant_filters(skill="Kubernetes")
+        self.assertTrue(filters.matches("Test", "submitted", cv_skills("K8s, Docker")))
+        self.assertFalse(filters.matches("Test", "submitted", cv_skills("No experience with Docker, K8s")))
+        self.assertFalse(filters.matches("Test", "submitted", cv_skills("Kubernetes-like tools")))
 
     def test_incomplete_or_malformed_cv_skills_are_ignored(self):
         filters = read_applicant_filters(q=" ALEX ", skill="SQL")

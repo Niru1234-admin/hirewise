@@ -54,7 +54,7 @@ class MatchScoreTests(unittest.TestCase):
             f"/api/staff/recruiter/vacancies/{VACANCY}/applicants/"
             f"{APPLICATION}/cv-profile/match-score"
         )
-        self.source = (UPLOAD, "test.pdf", "parsed", PROFILE, None, CV_REVISION, False)
+        self.source = (UPLOAD, "test.pdf", "parsed", PROFILE, None, CV_REVISION, False, True)
         self.draft = (DRAFT, CRITERIA, None, 1)
         self.approval = (APPROVAL, 1, DRAFT, 1, APPROVED_AT, CRITERIA)
         self.saved = {}
@@ -132,7 +132,7 @@ class MatchScoreTests(unittest.TestCase):
         self.assert_score(self.client.post(self.path), 60, 3, 5)
         revised = uuid4()
         corrected = {**PROFILE, "skills": [*PROFILE["skills"], {"text": "SQL", "page": 1}]}
-        self.source = (UPLOAD, "test.pdf", "parsed", corrected, None, revised, True)
+        self.source = (UPLOAD, "test.pdf", "parsed", corrected, None, revised, True, True)
         self.assertEqual(self.client.get(self.path).json()["status"], "not_scored")
         result = self.assert_score(self.client.post(self.path), 100, 5, 5)
         self.assertEqual(result["cv_revision"], str(revised))
@@ -165,23 +165,47 @@ class MatchScoreTests(unittest.TestCase):
     def test_unparsed_and_manual_review_profiles_have_no_score(self):
         for status in (None, "needs_review"):
             with self.subTest(status=status):
-                self.source = (UPLOAD, "test.pdf", status, None, None, None, False)
+                self.source = (UPLOAD, "test.pdf", status, None, None, None, False, False)
                 self.assertEqual(
                     self.client.post(self.path).json(), {"status": "profile_unavailable"}
                 )
         self.assertFalse(self.saved)
 
     def test_unsupported_criterion_stays_in_scope_for_both_methods(self):
-        unsupported = [*CRITERIA, {"name": "Kubernetes", "priority": "must_have", "source_excerpt": ""}]
+        unsupported = [*CRITERIA, {"name": "Gender", "priority": "must_have", "source_excerpt": ""}]
         self.draft = (DRAFT, unsupported, None, 1)
         self.approval = (APPROVAL, 1, DRAFT, 1, APPROVED_AT, unsupported)
         for request in (self.client.get, self.client.post):
             self.assertEqual(request(self.path).json(), {"status": "unsupported_criteria"})
         self.assertFalse(self.saved)
 
+    def test_open_vocabulary_alias_matches_and_old_scores_are_not_reused(self):
+        criteria = [
+            {"name": "Kubernetes", "priority": "must_have", "source_excerpt": ""},
+            {"name": "Figma", "priority": "nice_to_have", "source_excerpt": ""},
+        ]
+        profile = {**PROFILE, "skills": [{"text": "K8s", "page": 2}]}
+        self.source = (UPLOAD, "test.pdf", "parsed", profile, None, CV_REVISION, False, True)
+        self.draft = (DRAFT, criteria, None, 1)
+        self.approval = (APPROVAL, 1, DRAFT, 1, APPROVED_AT, criteria)
+        self.saved[(APPLICATION, CV_REVISION, APPROVAL, "exact-skills-v1")] = {"score": 100}
+        self.assertEqual(self.client.get(self.path).json()["status"], "not_scored")
+        self.assert_score(self.client.post(self.path), 67, 2, 3)
+        self.assertEqual(len(self.saved), 2)
+
+    def test_legacy_profiles_and_scores_are_held_for_review(self):
+        for corrected in (True, False):
+            with self.subTest(corrected=corrected):
+                self.source = (*self.source[:-2], corrected, False)
+                key = (APPLICATION, CV_REVISION, APPROVAL, SCORER_VERSION)
+                self.saved[key] = {"score": 100}
+                for request in (self.client.get, self.client.post):
+                    self.assertEqual(request(self.path).json(), {"status": "skills_review_required"})
+                self.assertEqual(self.saved, {key: {"score": 100}})
+
     def test_empty_skill_coverage_returns_zero(self):
         profile = {**PROFILE, "skills": []}
-        self.source = (UPLOAD, "test.pdf", "parsed", profile, None, CV_REVISION, False)
+        self.source = (UPLOAD, "test.pdf", "parsed", profile, None, CV_REVISION, False, True)
         self.assert_score(self.client.post(self.path), 0, 0, 5)
 
     def test_other_vacancy_and_unassigned_recruiter_receive_404(self):
