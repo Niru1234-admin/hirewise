@@ -160,7 +160,7 @@ export default function VacancyCriteriaEditor({
         {rows.map((row, index) => (
           <div
             key={row.id}
-            className="grid min-w-0 items-end gap-2 rounded-md border p-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_auto]"
+            className="grid min-w-0 items-end gap-2 rounded-md border p-3 staff-skill-editor"
           >
             <label className="min-w-0 text-sm">
               Skill name<span className="sr-only"> {index + 1}</span>
@@ -209,7 +209,7 @@ export default function VacancyCriteriaEditor({
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
-          className={buttonClass + ' bg-slate-900 text-white'}
+          className={buttonClass + ' staff-button--primary'}
           disabled={saving || rows.length === 0 || state.kind === 'conflict'}
         >
           {saving ? 'Saving…' : 'Save draft'}

@@ -1,0 +1,130 @@
+﻿.candidate-account[data-theme='dark'] {
+  --candidate-auth-heading: #fafafa;
+  --candidate-auth-secondary: #d1d1d5;
+  --sign-in-background: #17171b;
+  --sign-in-field: #1f2025;
+  --sign-in-border: #6d6f77;
+  --sign-in-link: #ff5870;
+  --sign-in-mark: #f43d57;
+  --sign-in-eye: url('../assets/hirewise-password-eye-dark.svg');
+  color-scheme: dark;
+}
+
+.candidate-account[data-theme='dark'] .candidate-auth__message {
+  background: #39212a;
+}
+
+.candidate-account .candidate-auth__layout {
+  grid-template-rows: 1fr;
+}
+
+.candidate-account .candidate-sign-in__visual {
+  grid-row: 1;
+}
+
+.candidate-account .candidate-auth__content h1 {
+  font-size: 40px;
+  line-height: 50px;
+  text-wrap: wrap;
+}
+
+.candidate-account .candidate-auth__intro {
+  font-size: 18px;
+}
+
+.candidate-account .candidate-auth__form,
+.candidate-account .candidate-auth__submit,
+.candidate-account .candidate-account__primary {
+  margin-top: 32px;
+}
+
+.candidate-account a.candidate-account__primary {
+  color: #fff;
+  text-decoration: none;
+}
+
+.candidate-account [data-input-wrapper] + [data-input-wrapper] {
+  margin-top: 20px;
+}
+
+.candidate-account .candidate-auth__switch {
+  margin-top: 12px;
+}
+
+.candidate-account .candidate-auth__switch button {
+  width: auto;
+  min-width: 68px;
+}
+
+.candidate-account__secondary {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border-radius: 8px;
+  color: var(--sign-in-link);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 24px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.candidate-account__secondary:hover {
+  text-decoration: underline;
+}
+
+@media (width > 60rem) and (height < 800px) {
+  .candidate-account .candidate-auth__form,
+  .candidate-account .candidate-auth__submit,
+  .candidate-account .candidate-account__primary {
+    margin-top: 20px;
+  }
+
+  .candidate-account [data-input-wrapper] + [data-input-wrapper] {
+    margin-top: 12px;
+  }
+}
+
+@media (max-width: 60rem) {
+  .candidate-account .candidate-auth__content h1 {
+    font-size: 32px;
+    line-height: 40px;
+  }
+
+  .candidate-account .candidate-auth__intro,
+  .candidate-account__secondary {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .candidate-account .candidate-auth__form {
+    margin-top: 26px;
+  }
+
+  .candidate-account .candidate-auth__submit,
+  .candidate-account .candidate-account__primary {
+    margin-top: 24px;
+  }
+
+  .candidate-account [data-input-wrapper] + [data-input-wrapper] {
+    margin-top: 12px;
+  }
+
+  .candidate-account--recovery .candidate-auth__content {
+    min-height: 532px;
+  }
+
+  .candidate-account--verified .candidate-auth__content {
+    min-height: 534px;
+  }
+
+  .candidate-account--verified .candidate-sign-in__visual {
+    margin-top: 24px;
+  }
+
+  .candidate-account--register .candidate-sign-in__visual {
+    margin-top: 24px;
+  }
+}

@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button } from '@/components/base/buttons/button'
+﻿import { useEffect, useRef } from 'react'
+import { CandidateBackLink, CandidateDate, CandidatePageError, CandidatePageHeading } from './CandidatePageParts'
+import { CandidatePortalIcon } from './CandidatePortalLayout'
 import { CandidateStatusBadge } from './CandidateStatusBadge'
+import { applicationPath, candidatePages } from './candidateRoutes'
+import { useCandidateResource } from './useCandidateResource'
 import WithdrawApplicationAction from './WithdrawApplicationAction'
 
 type ApplicationSummary = {
@@ -10,185 +13,150 @@ type ApplicationSummary = {
   status?: string | null
 }
 
-type HistoryState =
-  | { kind: 'loading' }
-  | { kind: 'ready'; applications: ApplicationSummary[]; withdrawalNotice?: { id: string; title: string } }
-  | { kind: 'error'; message: string }
-
-const submittedDate = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'medium',
-  timeZone: 'Asia/Colombo',
-})
-
-const applicationStatusLabels = new Map<string, string>([
+const labels = new Map([
   ['submitted', 'Submitted'],
   ['screening', 'Screening'],
   ['shortlisted', 'Shortlisted'],
-  ['rejected', 'Rejected'],
+  ['rejected', 'Not selected'],
   ['withdrawn', 'Withdrawn'],
 ])
 
-export default function MyApplications({
-  accessToken,
-}: {
+function StatusBadge({ status }: { status?: string | null }) {
+  return <CandidateStatusBadge status={status ?? undefined}>
+    {labels.get(status ?? '') ?? 'Status unavailable'}
+  </CandidateStatusBadge>
+}
+
+function ViewApplication({ application }: { application: ApplicationSummary }) {
+  return <a className="candidate-page__text-link" href={applicationPath(application.application_id)}
+    aria-label={'View application: ' + application.vacancy_title}>
+    View application <CandidatePortalIcon name="right" />
+  </a>
+}
+
+function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
+  application: ApplicationSummary
   accessToken: string
+  retry: () => void
+  onWithdrawn: () => void
 }) {
-  const [state, setState] = useState<HistoryState>({ kind: 'loading' })
-  const [attempt, setAttempt] = useState(0)
   const pendingWithdrawals = useRef(new Set<string>())
-  const notice = useRef<HTMLParagraphElement>(null)
-  const withdrawalNotice = state.kind === 'ready' ? state.withdrawalNotice : undefined
+  const outcome = useRef<HTMLParagraphElement>(null)
+  const status = application.status
+  const withdrawn = status === 'withdrawn'
+  const wasWithdrawn = useRef(withdrawn)
 
   useEffect(() => {
-    if (withdrawalNotice) notice.current?.focus()
-  }, [withdrawalNotice])
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    async function loadApplications() {
-      try {
-        const response = await fetch('/api/me/applications', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-
-        if (controller.signal.aborted) return
-
-        if (response.status === 401) {
-          setState({ kind: 'error', message: 'Your session has expired. Please sign in again.' })
-          return
-        }
-
-        if (!response.ok) throw new Error('Application request failed')
-
-        const applications: ApplicationSummary[] = await response.json()
-
-        if (!controller.signal.aborted) {
-          setState({ kind: 'ready', applications })
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setState({ kind: 'error', message: 'Couldn’t load your applications.' })
-        }
-      }
-    }
-
-    void loadApplications()
-    return () => controller.abort()
-  }, [accessToken, attempt])
-
-  function retry() {
-    setState({ kind: 'loading' })
-    setAttempt(previous => previous + 1)
-  }
-
-  function markApplicationWithdrawn(applicationId: string, vacancyTitle: string) {
-    setState(current => {
-      if (current.kind !== 'ready') return current
-      return {
-        kind: 'ready',
-        applications: current.applications.map(application =>
-          application.application_id === applicationId
-            ? { ...application, status: 'withdrawn' }
-            : application,
-        ),
-        withdrawalNotice: { id: applicationId, title: vacancyTitle },
-      }
-    })
-  }
-
-  if (state.kind === 'loading') {
-    return <p className="candidate-dashboard__state" role="status">Loading applications…</p>
-  }
-
-  if (state.kind === 'error') {
-    return (
-      <div className="candidate-dashboard__state">
-        <p role="alert">{state.message}</p>
-        <Button color="tertiary" className="candidate-dashboard__action" onPress={retry}>
-          Try again
-        </Button>
-      </div>
-    )
-  }
-
-  if (state.applications.length === 0) {
-    return (
-      <div className="candidate-dashboard__state">
-        <p role="status">You haven’t applied for any roles yet.</p>
-        <Button href="/candidate" color="tertiary" className="candidate-dashboard__action">
-          Browse open roles
-        </Button>
-      </div>
-    )
-  }
-
-  const rows = state.applications.map(application => {
-    const timestamp = application.submitted_at
-    const date = timestamp ? new Date(timestamp) : null
-
-    return {
-      id: application.application_id,
-      title: application.vacancy_title,
-      date: date && Number.isFinite(date.getTime())
-        ? <time dateTime={timestamp ?? undefined}>{submittedDate.format(date)}</time>
-        : null,
-      status: applicationStatusLabels.get(application.status ?? '') ?? 'Status unavailable',
-      action: (
-        <WithdrawApplicationAction
-          applicationId={application.application_id}
-          vacancyTitle={application.vacancy_title}
-          status={application.status}
-          accessToken={accessToken}
-          pendingWithdrawals={pendingWithdrawals}
-          onWithdrawn={markApplicationWithdrawn}
-          onReload={retry}
-        />
-      ),
-    }
-  })
-  const hasDates = rows.some(row => row.date !== null)
+    if (withdrawn && !wasWithdrawn.current) outcome.current?.focus()
+    wasWithdrawn.current = withdrawn
+  }, [withdrawn])
 
   return (
-    <div className="candidate-dashboard__applications">
-      <p ref={notice} tabIndex={-1} role="status" className={withdrawalNotice ? 'border-b p-4 text-sm' : 'sr-only'}>
-        {withdrawalNotice && (
-          <span key={withdrawalNotice.id}>Your application for {withdrawalNotice.title} was withdrawn.</span>
-        )}
-      </p>
-      <table className="candidate-dashboard__table" aria-labelledby="candidate-view-title">
-        <thead>
-          <tr>
-            <th scope="col">Role</th>
-            {hasDates && <th scope="col">Submitted</th>}
-            <th scope="col">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr key={row.id}>
-              <th scope="row">{row.title}</th>
-              {hasDates && <td className="candidate-dashboard__meta">{row.date ?? '—'}</td>}
-              <td>
-                <CandidateStatusBadge>{row.status}</CandidateStatusBadge>
-                {row.action}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <ul className="candidate-dashboard__application-list" aria-labelledby="candidate-view-title" role="list">
-        {rows.map(row => (
-          <li key={row.id}>
-            <p className="candidate-dashboard__application-title">{row.title}</p>
-            {row.date && <p className="candidate-dashboard__meta">Submitted {row.date}</p>}
-            <CandidateStatusBadge>{row.status}</CandidateStatusBadge>
-            {row.action}
-          </li>
-        ))}
-      </ul>
+    <div className="candidate-page">
+      <CandidateBackLink href={candidatePages.applications}>My Applications</CandidateBackLink>
+      <CandidatePageHeading title={application.vacancy_title}>
+        <p>Surge Global{application.submitted_at && <> · Applied <CandidateDate value={application.submitted_at} /></>}</p>
+      </CandidatePageHeading>
+      <div className="candidate-page__columns candidate-page__progress">
+        <section className="candidate-page__panel candidate-page__stack candidate-page__history">
+          <div className="candidate-page__section-heading"><h2>Application history</h2><StatusBadge status={status} /></div>
+          <ol className="candidate-page__timeline">
+            <li>
+              <strong>Application submitted</strong>
+              <CandidateDate value={application.submitted_at} />
+              <p>Your application and CV were received.</p>
+            </li>
+          </ol>
+        </section>
+        <div className="candidate-page__stack">
+          <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__next">
+            <div className="candidate-page__next-intro">
+              <h2>Next step</h2>
+              {withdrawn
+                ? <>
+                  <p ref={outcome} tabIndex={-1} role="status">
+                    Your application has been withdrawn. No further action is required. You can explore other open roles.
+                  </p>
+                  <a className="candidate-page__button" href={candidatePages.jobs}>Browse jobs</a>
+                </>
+                : status === 'rejected'
+                  ? <p>This application is no longer being considered.</p>
+                  : status && labels.has(status) ? <>
+                    <strong>Await the next update</strong>
+                    <p>No action is needed right now.</p>
+                  </> : <p>Next-step information is unavailable.</p>}
+            </div>
+            <WithdrawApplicationAction applicationId={application.application_id} vacancyTitle={application.vacancy_title}
+              status={status} accessToken={accessToken} pendingWithdrawals={pendingWithdrawals}
+              onWithdrawn={onWithdrawn} onReload={retry} />
+          </section>
+          <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__submitted-cv">
+            <h2>Submitted CV</h2>
+            <div className="candidate-page__icon-text"><CandidatePortalIcon name="file" />
+              <div><strong>CV received</strong><p>PDF submitted with this application.</p></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default function MyApplications({ accessToken }: { accessToken: string }) {
+  const { state, retry, update } = useCandidateResource<ApplicationSummary[]>('/api/me/applications', accessToken)
+  const selected = new URLSearchParams(window.location.search).get('application')
+
+  if (state.kind === 'loading') return <p role="status">Loading applications…</p>
+  if (state.kind === 'error') return <CandidatePageError retry={retry}>
+    {state.status === 401 ? 'Your session has expired. Please sign in again.' : 'Couldn’t load your applications.'}
+  </CandidatePageError>
+
+  if (selected) {
+    const application = state.data.find(row => row.application_id === selected)
+    return application ? <ApplicationProgress application={application} accessToken={accessToken} retry={retry}
+      onWithdrawn={() => update(rows => rows.map(row => row.application_id === selected ? { ...row, status: 'withdrawn' } : row))} />
+      : <div className="candidate-page">
+        <CandidateBackLink href={candidatePages.applications}>My Applications</CandidateBackLink>
+        <CandidatePageError>This application is unavailable.</CandidatePageError>
+      </div>
+  }
+
+  return (
+    <div className="candidate-page">
+      <CandidatePageHeading title="My Applications" />
+      <p className="candidate-page__count">{state.data.length} {state.data.length === 1 ? 'application' : 'applications'} total</p>
+      {state.data.length === 0 ? (
+        <section className="candidate-page__panel candidate-page__empty">
+          <h2>No applications yet</h2>
+          <p>When you apply for a role, you can track its progress here.</p>
+          <a className="candidate-page__button candidate-page__button--primary" href={candidatePages.jobs}>Browse jobs</a>
+        </section>
+      ) : <>
+        <div className="candidate-page__application-table">
+          <table aria-label="My Applications">
+            <thead><tr><th scope="col">Role</th><th scope="col">Applied on</th>
+              <th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+            <tbody>{state.data.map(application => <tr key={application.application_id}>
+              <th scope="row">{application.vacancy_title}</th>
+              <td>{application.submitted_at ? <CandidateDate value={application.submitted_at} /> : 'Unavailable'}</td>
+              <td><StatusBadge status={application.status} /></td>
+              <td><ViewApplication application={application} /></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <ul className="candidate-page__application-cards" aria-label="My Applications" role="list">
+          {state.data.map(application => <li key={application.application_id}>
+            <div>
+              <h2>{application.vacancy_title}</h2>
+              {application.submitted_at && <p>Applied <CandidateDate value={application.submitted_at} /></p>}
+            </div>
+            <div className="candidate-page__application-actions">
+              <StatusBadge status={application.status} />
+              <ViewApplication application={application} />
+            </div>
+          </li>)}
+        </ul>
+      </>}
     </div>
   )
 }

@@ -1,9 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import RecruiterApplicants from './RecruiterApplicants'
+import VacancyCriteriaDraft from './VacancyCriteriaDraft'
+import StaffPortalLayout, { StaffBack, StaffBadge, StaffHeading, StaffTable, type StaffSection, type StaffWorkspaceProps } from './StaffPortalLayout'
 
 const endpoint = '/api/staff/recruiter/vacancy-management'
-const fieldClass = 'mt-1 w-full rounded-md border px-3 py-2'
-const buttonClass = 'rounded-md border px-3 py-2 focus-visible:outline-2 disabled:opacity-60'
+const sections = ['dashboard', 'vacancies', 'applicants'] as const
 
 type Vacancy = {
   id: string
@@ -25,6 +26,7 @@ const uncertainActionMessage = 'Could not confirm the change. Check the refreshe
 const deadlineFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo', dateStyle: 'medium', timeStyle: 'short',
 })
+const tableDateFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Colombo', dateStyle: 'medium' })
 const inputDateFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo', year: 'numeric', month: '2-digit',
   day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -53,9 +55,12 @@ async function responseError(
   return 'Could not load or save vacancies. Try again.'
 }
 
-function RecruiterVacancies({
-  accessToken, onBusyChange,
-}: { accessToken: string; onBusyChange: (busy: boolean) => void }) {
+export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
+  const { accessToken } = props
+  const [section, setSection] = useState<StaffSection>('dashboard')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [criteriaOpen, setCriteriaOpen] = useState(false)
+  const [applicantVacancy, setApplicantVacancy] = useState('')
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [refresh, setRefresh] = useState(0)
   const [editor, setEditor] = useState<Editor | null>(null)
@@ -99,6 +104,7 @@ function RecruiterVacancies({
     if (pending.current || action) return
     setNotice('')
     setError('')
+    setSection('vacancies')
     setEditor(next)
   }
 
@@ -136,7 +142,6 @@ function RecruiterVacancies({
 
     pending.current = true
     setBusy(true)
-    onBusyChange(true)
     try {
       const response = await fetch(old ? `${endpoint}/${encodeURIComponent(old.id)}` : endpoint, {
         method: old ? 'PATCH' : 'POST',
@@ -154,13 +159,13 @@ function RecruiterVacancies({
       const vacancy = await response.json() as Vacancy
       setNotice(old ? `Saved draft: ${vacancy.title}.` : `Created draft: ${vacancy.title}.`)
       setEditor(null)
+      setSelectedId(vacancy.id)
       reload()
     } catch {
       setError('Could not confirm the save. Reload vacancies before retrying.')
     } finally {
       pending.current = false
       setBusy(false)
-      onBusyChange(false)
     }
   }
 
@@ -187,7 +192,6 @@ function RecruiterVacancies({
 
     pending.current = true
     setBusy(true)
-    onBusyChange(true)
     try {
       const response = await fetch(`${endpoint}/${encodeURIComponent(vacancy.id)}/${kind}`, {
         method: 'POST',
@@ -215,140 +219,213 @@ function RecruiterVacancies({
       reload()
       pending.current = false
       setBusy(false)
-      onBusyChange(false)
     }
   }
 
+  function navigate(next: StaffSection) {
+    if (pending.current) return
+    setSection(next)
+    setSelectedId(null)
+    setEditor(null)
+    setAction(null)
+    setCriteriaOpen(false)
+    setApplicantVacancy('')
+    setError('')
+    setNotice('')
+  }
+
+  function openVacancy(vacancy: Vacancy) {
+    navigate('vacancies')
+    setSelectedId(vacancy.id)
+  }
+
   const original = editor?.kind === 'edit' ? editor.vacancy : null
+  const vacancy = state.kind === 'ready' ? state.rows.find(row => row.id === selectedId) : undefined
+  const dashboard = section === 'dashboard'
+  const createAction = <button type="button" className="staff-button staff-button--primary"
+    disabled={state.kind !== 'ready'} onClick={() => start({ kind: 'new' })}>Create vacancy</button>
 
   return (
-    <section className="min-w-0 space-y-4" aria-labelledby="vacancy-management-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="vacancy-management-heading" className="text-lg font-semibold">Manage vacancies</h2>
-        <button type="button" className={buttonClass}
-          disabled={busy || editor !== null || action !== null || state.kind !== 'ready'}
-          onClick={() => start({ kind: 'new' })}>
-          Create vacancy
-        </button>
-      </div>
-      {notice && <p role="status">{notice}</p>}
-      {!editor && error && <p role="alert" className="text-red-700">{error}</p>}
-      {editor ? (
-        <form key={original?.id ?? 'new'} className="space-y-3 rounded-md border p-4" noValidate onSubmit={save}>
-          <h3 className="font-semibold">{original ? 'Edit draft vacancy' : 'Create draft vacancy'}</h3>
-          <p className="text-sm">Drafts are not visible in candidate openings.</p>
-          <label className="block">
-            Job title
-            <input name="title" required className={fieldClass}
-              defaultValue={original?.title ?? ''} disabled={busy} />
-          </label>
-          <label className="block">
-            Job description
-            <textarea name="description" required rows={6}
-              className={fieldClass} defaultValue={original?.description ?? ''} disabled={busy} />
-          </label>
-          <label className="block">
-            Application deadline (Sri Lanka time)
-            <input type="datetime-local" name="deadline" step={60} required
-              className={fieldClass} defaultValue={original ? localDeadline(original.closes_at) : ''}
-              disabled={busy} />
-          </label>
-          {error && <p role="alert" className="text-red-700">{error}</p>}
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className={buttonClass} disabled={busy}>
-              {busy ? 'Saving…' : original ? 'Save draft changes' : 'Save draft'}
-            </button>
-            <button type="button" className={buttonClass} disabled={busy} onClick={() => {
-              setEditor(null)
-              setError('')
-              reload()
-            }}>Cancel</button>
-          </div>
-        </form>
-      ) : state.kind === 'loading' ? (
-        <p role="status">Loading vacancies…</p>
-      ) : state.kind === 'error' ? (
-        <div className="space-y-2">
-          <p role="alert">{state.message}</p>
-          <button type="button" className={buttonClass} onClick={reload}>Try again</button>
-        </div>
+    <StaffPortalLayout {...props} sections={sections} section={section} navigate={navigate} busy={busy}>
+      {section === 'applicants' ? (
+        <RecruiterApplicants accessToken={accessToken} initialVacancyId={applicantVacancy} />
       ) : (
-        <div className="space-y-2">
-          <button type="button" className={buttonClass} disabled={busy || action !== null} onClick={() => {
-            setError('')
-            setNotice('')
-            reload()
-          }}>Refresh vacancies</button>
-          {state.rows.length === 0 ? <p role="status">No vacancies assigned yet.</p> : (
-            <ul className="space-y-2">
-              {state.rows.map(vacancy => (
-                <li key={vacancy.id} className="rounded-md border p-3 space-y-2">
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <strong>{vacancy.title}</strong>
-                    <span className="capitalize">{vacancy.status}</span>
+        <>
+          {editor ? (
+            <>
+              <StaffBack onClick={() => { setEditor(null); setError('') }} disabled={busy}>Back to vacancies</StaffBack>
+              <StaffHeading title={original ? 'Edit vacancy' : 'Create vacancy'}
+                description="Save vacancy details and a future application deadline." />
+              <div className="staff-split staff-panel">
+                <form key={original?.id ?? 'new'} className="staff-form staff-split__main" noValidate onSubmit={save}>
+                  <h2>Job details</h2>
+                  <label>Job title<input name="title" required defaultValue={original?.title} disabled={busy} /></label>
+                  <label>Job description<textarea name="description" required rows={4}
+                    defaultValue={original?.description} disabled={busy} /></label>
+                  <label>Application deadline (Sri Lanka time)
+                    <input type="datetime-local" name="deadline" step={60} required
+                      defaultValue={original ? localDeadline(original.closes_at) : ''} disabled={busy} />
+                  </label>
+                  {error && <p role="alert" className="staff-feedback staff-feedback--error">{error}</p>}
+                  <div className="staff-form-actions">
+                    <button type="button" className="staff-button" disabled={busy} onClick={() => {
+                      setEditor(null)
+                      setError('')
+                      reload()
+                    }}>Cancel</button>
+                    <button type="submit" className="staff-button staff-button--primary" disabled={busy}>
+                      {busy ? 'Saving…' : original ? 'Save draft changes' : 'Save draft'}
+                    </button>
                   </div>
-                  <p className="text-sm">Deadline: {deadlineFormat.format(new Date(vacancy.closes_at))} (Sri Lanka time)</p>
-                  <details>
-                    <summary>Job description</summary>
-                    <p className="whitespace-pre-wrap break-words mt-2">{vacancy.description}</p>
-                  </details>
-                  {vacancy.status !== 'closed' && Date.parse(vacancy.closes_at) <= state.loadedAt && (
-                    <p className="text-sm">Deadline passed. Applications are unavailable.</p>
-                  )}
-                  {vacancy.status === 'draft' && (
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" className={buttonClass} disabled={busy || action !== null}
-                        onClick={() => start({ kind: 'edit', vacancy })}>Edit draft</button>
-                      <button type="button" className={buttonClass} disabled={busy || action !== null}
-                        onClick={() => chooseAction('publish', vacancy)}>Publish vacancy</button>
+                </form>
+                <aside className="staff-split__side">
+                  <h2>Publishing checklist</h2>
+                  <dl className="staff-facts">
+                    <div><dt>Job details</dt><dd>Required to publish</dd></div>
+                    <div><dt>Deadline</dt><dd>Sri Lanka time</dd></div>
+                  </dl>
+                  <p>Drafts are not visible in candidate openings.</p>
+                </aside>
+              </div>
+            </>
+          ) : (
+            <>
+              {selectedId && <StaffBack onClick={() => navigate('vacancies')} disabled={busy}>Back to vacancies</StaffBack>}
+              <StaffHeading title={criteriaOpen && vacancy ? 'Screening criteria'
+                : vacancy?.title ?? (dashboard ? 'Recruiter / HR Dashboard' : 'Vacancies')}
+                description={criteriaOpen && vacancy ? vacancy.title : selectedId ? undefined
+                  : dashboard ? 'Manage your assigned vacancies and review applications.'
+                    : 'Create, publish and manage your assigned vacancies.'}
+                action={criteriaOpen ? undefined : vacancy && vacancy.status !== 'draft'
+                  ? <button className="staff-button staff-button--primary" type="button" disabled={busy} onClick={() => {
+                    navigate('applicants')
+                    setApplicantVacancy(vacancy.id)
+                  }}>View applicants</button> : !selectedId ? createAction : undefined}
+              />
+              {notice && <p className="staff-feedback" role="status">{notice}</p>}
+              {error && <p className="staff-feedback staff-feedback--error" role="alert">{error}</p>}
+              {state.kind === 'loading' && <p className="staff-panel staff-state" role="status">Loading vacancies…</p>}
+              {state.kind === 'error' && <div className="staff-panel staff-state">
+                <p role="alert">{state.message}</p>
+                <button type="button" className="staff-button" onClick={reload}>Try again</button>
+              </div>}
+              {state.kind === 'ready' && selectedId && !vacancy && (
+                <p className="staff-panel staff-state" role="status">This vacancy is no longer assigned to your account.</p>
+              )}
+              {vacancy && (
+                <>
+                  <nav className="staff-tabs" aria-label="Vacancy detail">
+                    <button type="button" aria-current={criteriaOpen ? undefined : 'page'} disabled={busy}
+                      onClick={() => { setCriteriaOpen(false); setAction(null) }}>Overview</button>
+                    <button type="button" aria-current={criteriaOpen ? 'page' : undefined} disabled={busy}
+                      onClick={() => { setCriteriaOpen(true); setAction(null) }}>Screening criteria</button>
+                    {vacancy.status !== 'draft' && <button type="button" disabled={busy} onClick={() => {
+                      navigate('applicants')
+                      setApplicantVacancy(vacancy.id)
+                    }}>Applicants</button>}
+                  </nav>
+                  <div className="staff-split staff-panel">
+                    <div className={criteriaOpen ? 'staff-split__main staff-workflow' : 'staff-split__main'}>
+                      {criteriaOpen ? (
+                        <VacancyCriteriaDraft key={vacancy.id} vacancyId={vacancy.id} accessToken={accessToken} />
+                      ) : (
+                        <>
+                          <h2>Job description</h2>
+                          <p className="staff-job-description">{vacancy.description}</p>
+                          <div className="staff-divider">
+                            <h3>Screening criteria</h3>
+                            <button type="button" className="staff-button" disabled={busy}
+                              onClick={() => { setCriteriaOpen(true); setAction(null) }}>View criteria</button>
+                          </div>
+                        </>
+                      )}
                     </div>
+                    <aside className="staff-split__side">
+                      <h2>Vacancy details</h2>
+                      <dl className="staff-facts">
+                        <div><dt>Status</dt><dd><StaffBadge value={vacancy.status} /></dd></div>
+                        <div><dt>Deadline</dt><dd><time dateTime={vacancy.closes_at}>
+                          {deadlineFormat.format(new Date(vacancy.closes_at))}
+                        </time></dd></div>
+                      </dl>
+                      {criteriaOpen ? <div className="staff-divider">
+                        <h3>Source job description</h3>
+                        <p className="staff-job-description">{vacancy.description}</p>
+                      </div> : (
+                        <>
+                          {vacancy.status !== 'closed' && state.kind === 'ready' && Date.parse(vacancy.closes_at) <= state.loadedAt && (
+                            <p>Deadline passed. Applications are unavailable.</p>
+                          )}
+                          <div className="staff-inline-actions">
+                            {vacancy.status === 'draft' && <>
+                              <button type="button" className="staff-button" disabled={busy || Boolean(action)}
+                                onClick={() => start({ kind: 'edit', vacancy })}>Edit draft</button>
+                              <button type="button" className="staff-button staff-button--primary" disabled={busy || Boolean(action)}
+                                onClick={() => chooseAction('publish', vacancy)}>Publish vacancy</button>
+                            </>}
+                            {vacancy.status === 'published' && <button type="button" className="staff-button" disabled={busy || Boolean(action)}
+                              onClick={() => chooseAction('close', vacancy)}>Close vacancy</button>}
+                          </div>
+                          {action?.vacancy.id === vacancy.id && (
+                            <div className="staff-divider staff-state" role="group"
+                              aria-label={action.kind === 'publish' ? 'Confirm publication' : 'Confirm closure'}>
+                              <p>{action.kind === 'publish'
+                                ? 'Publish this vacancy? Candidates can apply while it is open and before the deadline.'
+                                : 'Close this vacancy? New applications will stop. Existing applications are retained.'}</p>
+                              <div className="staff-inline-actions">
+                                <button type="button" className="staff-button" disabled={busy} onClick={() => setAction(null)}>Cancel</button>
+                                <button type="button" className="staff-button staff-button--primary"
+                                  disabled={busy} onClick={() => void confirmAction()}>
+                                  {busy ? 'Saving…' : action.kind === 'publish' ? 'Confirm publish' : 'Confirm close'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </aside>
+                  </div>
+                </>
+              )}
+              {state.kind === 'ready' && !selectedId && (
+                <section className="staff-panel staff-list">
+                  <header className="staff-panel-heading">
+                    <h2>Assigned vacancies</h2>
+                    {dashboard ? <button type="button" className="staff-link"
+                      onClick={() => navigate('vacancies')}>All vacancies</button>
+                      : <button type="button" className="staff-link" onClick={() => { setNotice(''); reload() }}>Refresh vacancies</button>}
+                  </header>
+                  {state.rows.length === 0 ? <p role="status">No vacancies assigned yet.</p> : (
+                    <StaffTable label="Assigned vacancies" compact>
+                      <thead><tr><th scope="col">Vacancy</th><th scope="col">Status</th><th scope="col">Closing date</th><th scope="col">Action</th></tr></thead>
+                      <tbody>
+                        {(dashboard ? state.rows.slice(0, 3) : state.rows).map(row => (
+                          <tr key={row.id}>
+                            <th scope="row">{row.title}</th>
+                            <td><StaffBadge value={row.status} /></td>
+                            <td><time dateTime={row.closes_at}>{tableDateFormat.format(new Date(row.closes_at))}</time></td>
+                            <td><button type="button" className="staff-link" onClick={() => {
+                              openVacancy(row)
+                              if (row.status === 'draft') start({ kind: 'edit', vacancy: row })
+                            }}>
+                              {row.status === 'draft' ? 'Edit draft' : dashboard ? 'View vacancy' : 'View'}
+                              <span className="sr-only">: {row.title}</span>
+                            </button>{row.status === 'draft' && (
+                              <button type="button" className="staff-link staff-adjacent-link" onClick={() => openVacancy(row)}>
+                                View<span className="sr-only">: {row.title}</span>
+                              </button>
+                            )}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </StaffTable>
                   )}
-                  {vacancy.status === 'published' && (
-                    <button type="button" className={buttonClass} disabled={busy || action !== null}
-                      onClick={() => chooseAction('close', vacancy)}>Close vacancy</button>
-                  )}
-                  {action?.vacancy.id === vacancy.id && (
-                    <div role="group" aria-label={action.kind === 'publish' ? 'Confirm publication' : 'Confirm closure'}
-                      className="space-y-2 rounded-md border p-3">
-                      <p>{action.kind === 'publish'
-                        ? 'Publish this vacancy? Candidates can apply while it is open and before the deadline.'
-                        : 'Close this vacancy? New applications will stop. Existing applications are retained.'}</p>
-                      <div className="flex flex-wrap gap-2">
-                        <button type="button" className={buttonClass} disabled={busy} onClick={() => void confirmAction()}>
-                          {busy ? 'Saving…' : action.kind === 'publish' ? 'Confirm publish' : 'Confirm close'}
-                        </button>
-                        <button type="button" className={buttonClass} disabled={busy}
-                          onClick={() => setAction(null)}>Cancel</button>
-                      </div>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+                </section>
+              )}
+            </>
           )}
-        </div>
+        </>
       )}
-    </section>
-  )
-}
-
-// This wrapper preserves the existing recruiter applicant-review component.
-// Switching back mounts it afresh so it reloads the assigned vacancy list.
-export default function RecruiterVacancyWorkspace({ accessToken }: { accessToken: string }) {
-  const [view, setView] = useState<'applicants' | 'vacancies'>('applicants')
-  const [saving, setSaving] = useState(false)
-  return (
-    <div className="min-w-0 space-y-4">
-      <nav aria-label="Recruiter workspace" className="flex flex-wrap gap-2">
-        <button type="button" className={buttonClass}
-          aria-pressed={view === 'applicants'} disabled={saving}
-          onClick={() => setView('applicants')}>Review applicants</button>
-        <button type="button" className={buttonClass}
-          aria-pressed={view === 'vacancies'} disabled={saving}
-          onClick={() => setView('vacancies')}>Manage vacancies</button>
-      </nav>
-      {view === 'applicants' ? <RecruiterApplicants accessToken={accessToken} />
-        : <RecruiterVacancies accessToken={accessToken} onBusyChange={setSaving} />}
-    </div>
+    </StaffPortalLayout>
   )
 }

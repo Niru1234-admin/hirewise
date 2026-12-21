@@ -1,190 +1,14 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Briefcase01, File02, LogOut01 } from '@untitledui/icons'
 import { isAuthApiError, type Session } from '@supabase/supabase-js'
 import { Button } from '@/components/base/buttons/button'
 import { Input } from '@/components/base/input/input'
 import { supabase } from '../supabase'
-import VacancyDetail from './VacancyDetail'
-import VacancyList from './VacancyList'
-import MyApplications from './MyApplications'
-import type { CandidateName } from './ApplicationForm'
+import CandidatePortal from './CandidatePortal'
+import { CandidateAuthBrand, CandidateAuthVisual } from './CandidateAuthVisual'
+import { readCandidateTheme } from './candidateRoutes'
 import './candidate-auth.css'
-import './candidate-dashboard.css'
-
-function profileName(value: unknown): string {
-  return typeof value === 'string' ? value.trim().slice(0, 100) : ''
-}
-
-function CandidateDashboard({
-  session,
-  vacancyId,
-}: {
-  session: Session
-  vacancyId?: string
-}) {
-  const [email, setEmail] = useState('')
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  const accessToken = session.access_token
-  const candidateName: CandidateName = {
-    firstName: profileName(session.user.user_metadata.first_name),
-    lastName: profileName(session.user.user_metadata.last_name),
-  }
-  const displayName = [candidateName.firstName, candidateName.lastName].filter(Boolean).join(' ')
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    async function loadAccount() {
-      try {
-        const response = await fetch('/api/me', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal: controller.signal,
-        })
-
-        if (!response.ok) {
-          throw new Error(
-            response.status === 401
-              ? 'Your session could not be verified. Please sign out and sign in again.'
-              : 'Could not reach the account service. Check that FastAPI is running.',
-          )
-        }
-
-        const account = await response.json()
-        if (!controller.signal.aborted) {
-          setEmail(account.email)
-          setError('')
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setEmail('')
-          setError(
-            cause instanceof Error ? cause.message : 'Could not load your account.',
-          )
-        }
-      }
-    }
-
-    void loadAccount()
-    return () => controller.abort()
-  }, [accessToken, attempt])
-
-  async function signOut() {
-    const { error } = await supabase.auth.signOut({ scope: 'local' })
-    if (error) setError(error.message)
-  }
-
-  if (!vacancyId) {
-    const applications = new URLSearchParams(window.location.search).get('view') === 'applications'
-    const title = applications ? 'My applications' : 'Open roles'
-
-    return (
-      <div className="candidate-dashboard">
-        <a className="candidate-dashboard__skip" href="#candidate-content">Skip to content</a>
-        <header className="candidate-dashboard__rail">
-          <div className="candidate-dashboard__brand">
-            <span className="candidate-dashboard__mark" aria-hidden="true">H</span>
-            <div>
-              <strong>HireWise</strong>
-              <span>Surge Global careers</span>
-            </div>
-          </div>
-
-          <nav className="candidate-dashboard__nav" aria-label="Candidate dashboard">
-            <Button
-              href="/candidate"
-              color="tertiary"
-              className="candidate-dashboard__nav-link"
-              aria-current={applications ? undefined : 'page'}
-              iconLeading={<Briefcase01 aria-hidden="true" />}
-            >
-              Open roles
-            </Button>
-            <Button
-              href="/candidate?view=applications"
-              color="tertiary"
-              className="candidate-dashboard__nav-link"
-              aria-current={applications ? 'page' : undefined}
-              iconLeading={<File02 aria-hidden="true" />}
-            >
-              My applications
-            </Button>
-          </nav>
-
-          <div className="candidate-dashboard__account">
-            {email && <p>{displayName || email}</p>}
-            <Button
-              color="tertiary"
-              className="candidate-dashboard__action candidate-dashboard__sign-out"
-              iconLeading={<LogOut01 aria-hidden="true" />}
-              onPress={signOut}
-            >
-              Sign out
-            </Button>
-          </div>
-        </header>
-
-        <main className="candidate-dashboard__main" id="candidate-content" tabIndex={-1}>
-          <h1 id="candidate-view-title">{title}</h1>
-          {error ? (
-            <div className="candidate-dashboard__state">
-              <p role="alert">{error}</p>
-              <Button
-                color="tertiary"
-                className="candidate-dashboard__action"
-                onPress={() => {
-                  setEmail('')
-                  setError('')
-                  setAttempt(value => value + 1)
-                }}
-              >
-                Try again
-              </Button>
-            </div>
-          ) : !email ? (
-            <p className="candidate-dashboard__state" role="status">Loading your account…</p>
-          ) : applications ? (
-            <MyApplications accessToken={accessToken} />
-          ) : (
-            <VacancyList accessToken={accessToken} />
-          )}
-        </main>
-      </div>
-    )
-  }
-
-  return (
-    <>
-      <header>
-        <h1>Candidate dashboard</h1>
-
-        {error ? (
-          <>
-            <p role="alert">{error}</p>
-            <button type="button" onClick={() => setAttempt(value => value + 1)}>
-              Try again
-            </button>
-          </>
-        ) : email ? (
-          <p>Signed in as {email}</p>
-        ) : (
-          <p role="status">Loading your account…</p>
-        )}
-
-        <button type="button" onClick={signOut}>Sign out</button>
-      </header>
-
-      {email && !error && (
-        <VacancyDetail
-          key={vacancyId}
-          id={vacancyId}
-          accessToken={accessToken}
-          candidateName={candidateName}
-        />
-      )}
-    </>
-  )
-}
+import './candidate-sign-in.css'
+import './candidate-account.css'
 
 function validateEmail(value: string, typeMismatch: boolean) {
   if (!value.trim()) return 'Enter your email address.'
@@ -207,6 +31,7 @@ export default function CandidateAccess({
   const [message, setMessage] = useState('')
   const [emailError, setEmailError] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const registrationHeading = useRef<HTMLHeadingElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
   const passwordInput = useRef<HTMLInputElement>(null)
 
@@ -218,11 +43,15 @@ export default function CandidateAccess({
     return () => data.subscription.unsubscribe()
   }, [])
 
+  useEffect(() => {
+    if (registering) registrationHeading.current?.focus()
+  }, [registering])
+
   if (loading) return <p role="status">Checking your session…</p>
 
   if (session) {
     return (
-      <CandidateDashboard
+      <CandidatePortal
         key={session.user.id}
         session={session}
         vacancyId={vacancyId}
@@ -243,6 +72,8 @@ export default function CandidateAccess({
 
     if (registering && (!firstName || !lastName || firstName.length > 100 || lastName.length > 100)) {
       setMessage('Enter your first and last name using up to 100 characters each.')
+      const field = !firstName || firstName.length > 100 ? 'first_name' : 'last_name'
+      event.currentTarget.querySelector<HTMLInputElement>(`[name="${field}"]`)?.focus()
       return
     }
 
@@ -265,8 +96,8 @@ export default function CandidateAccess({
           email,
           password,
           options: {
-            data: { first_name: firstName, last_name: lastName },
             emailRedirectTo: `${window.location.origin}/candidate`,
+            data: { first_name: firstName, last_name: lastName, display_name: `${firstName} ${lastName}` },
           },
         })
         if (error) throw error
@@ -294,36 +125,27 @@ export default function CandidateAccess({
   }
 
   return (
-    <div className="candidate-auth">
-      <header className="candidate-auth__header">
-        <div className="candidate-auth__brand">
-          <span className="candidate-auth__mark" aria-hidden="true">H</span>
-          <div>
-            <strong>HireWise</strong>
-            <span>Surge Global careers</span>
-          </div>
-        </div>
-
-        <a className="candidate-auth__back" href="https://surge.global/">
-          <ArrowLeft aria-hidden="true" width={16} height={16} />
-          Back to Surge Global
-        </a>
-      </header>
-
+    <div className={'candidate-auth candidate-sign-in' + (registering ? ' candidate-account candidate-account--register' : '')}
+      data-theme={registering ? readCandidateTheme() : undefined}>
       <main className="candidate-auth__layout">
         <section className="candidate-auth__content" aria-labelledby="candidate-auth-title">
-          <h1 id="candidate-auth-title">
-            {registering ? 'Create a candidate account' : 'Sign in to HireWise'}
+          <CandidateAuthBrand />
+          <h1 id="candidate-auth-title" ref={registering ? registrationHeading : undefined} tabIndex={registering ? -1 : undefined}>
+            {registering ? 'Create an account' : 'Welcome'}
           </h1>
-          {!registering && <p className="candidate-auth__intro">Use the email address you registered with.</p>}
+          <p className="candidate-auth__intro">{registering
+            ? 'Create your candidate account to submit and track applications.'
+            : 'Sign in to your HireWise account.'}</p>
 
           <form className="candidate-auth__form" noValidate onSubmit={handleSubmit}>
             {registering && (
               <>
-                <Input label="First name" name="first_name" autoComplete="given-name"
-                  maxLength={100} size="lg" isRequired hideRequiredIndicator />
-                <Input label="Last name" name="last_name" autoComplete="family-name"
-                  maxLength={100} size="lg" isRequired hideRequiredIndicator />
+                <Input label="First name" name="first_name" autoComplete="given-name" maxLength={100}
+                  placeholder="Your first name" size="lg" wrapperClassName="candidate-sign-in__input"
+                  validationBehavior="aria" isRequired hideRequiredIndicator />
+                <Input label="Last name" name="last_name" autoComplete="family-name" maxLength={100}
+                  placeholder="Your last name" size="lg" wrapperClassName="candidate-sign-in__input"
+                  validationBehavior="aria" isRequired hideRequiredIndicator />
               </>
             )}
             <Input
@@ -334,6 +156,7 @@ export default function CandidateAccess({
               autoComplete="email"
               placeholder="you@example.com"
               size="lg"
+              wrapperClassName="candidate-sign-in__input"
               isRequired
               validationBehavior="aria"
               isInvalid={Boolean(emailError)}
@@ -352,9 +175,9 @@ export default function CandidateAccess({
               name="password"
               type="password"
               autoComplete={registering ? 'new-password' : 'current-password'}
-              placeholder="Enter your password"
+              placeholder={registering ? 'Choose password' : 'Enter your password'}
               size="lg"
-              wrapperClassName="candidate-auth__password"
+              wrapperClassName="candidate-auth__password candidate-sign-in__input"
               inputClassName="candidate-auth__password-input"
               isRequired
               validationBehavior="aria"
@@ -368,7 +191,7 @@ export default function CandidateAccess({
 
             {!registering && (
               <a
-                className="justify-self-start text-sm font-semibold text-brand-secondary underline underline-offset-4 hover:text-brand-secondary_hover"
+                className="candidate-sign-in__recovery"
                 href="/candidate/reset-password"
               >
                 Forgot your password?
@@ -383,7 +206,7 @@ export default function CandidateAccess({
           {message && <p className="candidate-auth__message" role="status">{message}</p>}
 
           <div className="candidate-auth__switch">
-            <span>{registering ? 'Already registered?' : 'New to HireWise?'}</span>
+            <span>{registering ? 'Already have an account?' : 'New to HireWise?'}</span>
             <Button
               type="button"
               color="link-color"
@@ -401,9 +224,12 @@ export default function CandidateAccess({
           </div>
         </section>
 
-        <div className="candidate-auth__visual" aria-hidden="true">
-          {/* Add the Blender animation here. */}
-        </div>
+        <CandidateAuthVisual />
+        {!registering && (
+          <p className="candidate-sign-in__legal">
+            By signing in, you agree to our <span>Terms of Service</span> and <span>Privacy Policy</span>.
+          </p>
+        )}
       </main>
     </div>
   )

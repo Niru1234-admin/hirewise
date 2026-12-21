@@ -163,10 +163,10 @@ export default function CvProfile({
   const profile = data?.profile
 
   return (
-    <section className="space-y-3 rounded-md border p-4" aria-labelledby="cv-profile-title">
-      <h4 id="cv-profile-title" className="font-semibold">
+    <section className="staff-workflow-card space-y-3" aria-labelledby="cv-profile-title">
+      <h2 id="cv-profile-title" className="font-semibold">
         {data?.recruiter_corrected ? 'Recruiter-corrected CV profile' : 'Extracted CV profile'}
-      </h4>
+      </h2>
 
       {notice && <p role="status">{notice}</p>}
 
@@ -222,32 +222,45 @@ export default function CvProfile({
         />
       )}
 
+      {data?.status === 'parsed' && data.revision && !editing && (
+        <CvMatchScore
+          key={data.revision}
+          path={`${path}/match-score`}
+          accessToken={accessToken}
+          revision={data.revision}
+          onReload={() => startRequest('GET')}
+        />
+      )}
+
       {data?.status === 'parsed' && profile && !editing && (
-        <div className="space-y-3">
-          <p className="text-sm text-slate-600">
-            {data.skills_review_required
-              ? 'Skill verification needed. Check the submitted PDF for unsupported or omitted skills, then confirm the recorded skills.'
-              : 'Verify extracted details against the submitted PDF, particularly when a CV is scanned.'}
-          </p>
-          {categories.map(({ key, label }) => (
-            <div key={key}>
-              <h5 className="font-medium">{label}</h5>
-              {profile[key].length === 0 ? (
-                <p className="text-sm">{data.recruiter_corrected ? 'No details recorded.' : 'No details extracted.'}</p>
-              ) : (
-                <ul className="list-disc space-y-1 pl-5 text-sm">
-                  {groupEvidence(profile[key]).map((item) => (
-                    <li className="[overflow-wrap:anywhere]" key={item.key}>
-                      {item.text}{' '}
-                      <span className="text-slate-600">
-                        ({item.pages.length === 1 ? 'p.' : 'pp.'} {item.pages.join(', ')})
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
+        <div className="staff-divider space-y-3">
+          {data.skills_review_required && (
+            <p className="text-sm">
+              Skill verification needed. Check the submitted PDF for unsupported or omitted skills, then confirm the recorded skills.
+            </p>
+          )}
+          <details className="space-y-3">
+            <summary>{data.recruiter_corrected ? 'View recruiter-corrected details' : 'View extracted details'}</summary>
+            {categories.map(({ key, label }) => (
+              <div key={key}>
+                <h3>{label}</h3>
+                {profile[key].length === 0 ? (
+                  <p className="text-sm">{data.recruiter_corrected ? 'No details recorded.' : 'No details extracted.'}</p>
+                ) : (
+                  <ul className="list-disc space-y-1 pl-5 text-sm">
+                    {groupEvidence(profile[key]).map(item => (
+                      <li className="[overflow-wrap:anywhere]" key={item.key}>
+                        {item.text}{' '}
+                        <span className="text-slate-600">
+                          ({item.pages.length === 1 ? 'p.' : 'pp.'} {item.pages.join(', ')})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </details>
           {data.revision && (
             <button
               type="button"
@@ -259,19 +272,10 @@ export default function CvProfile({
                 setEditing(true)
               }}
             >
-              {data.skills_review_required ? 'Review CV skills' : 'Edit CV details'}
+              {data.skills_review_required ? 'Review CV skills' : 'Review extracted CV'}
             </button>
           )}
         </div>
-      )}
-      {data?.status === 'parsed' && data.revision && !editing && (
-        <CvMatchScore
-          key={data.revision}
-          path={`${path}/match-score`}
-          accessToken={accessToken}
-          revision={data.revision}
-          onReload={() => startRequest('GET')}
-        />
       )}
     </section>
   )

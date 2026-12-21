@@ -3,6 +3,9 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Button } from './base/buttons/button'
 import { Input } from './base/input/input'
+import { CandidateAuthBrand, CandidateAuthVisual } from './CandidateAuthVisual'
+import RecruiterVacancyWorkspace from './RecruiterVacancyWorkspace'
+import StaffPortalLayout, { StaffHeading } from './StaffPortalLayout'
 import StaffAccountManagement from './StaffAccountManagement'
 import type { StaffRoleRoute } from './staffRoleRoutes'
 import './staff-auth.css'
@@ -21,21 +24,24 @@ type RoleCheck =
 
 type Verification = { auth: AuthSession; attempt: number; result: RoleCheck }
 
-function StaffShell({ children, split = false }: { children: ReactNode; split?: boolean }) {
+function StaffShell({ children, title, description }: {
+  children: ReactNode
+  title: string
+  description?: string
+}) {
   return (
-    <div className="staff-auth">
-      <header className="staff-auth__header">
-        <div className="staff-auth__brand">
-          <span className="staff-auth__mark" aria-hidden="true">H</span>
-          <div>
-            <strong>HireWise</strong>
-            <span>Surge Global careers</span>
-          </div>
-        </div>
-      </header>
-      <main className={split ? 'staff-auth__layout' : 'staff-auth__workspace'}>
-        {children}
-        {split && <div className="staff-auth__visual" aria-hidden="true" />}
+    <div className="candidate-auth candidate-sign-in staff-sign-in">
+      <main className="candidate-auth__layout">
+        <section className="candidate-auth__content" aria-labelledby="staff-auth-title">
+          <CandidateAuthBrand />
+          <h1 id="staff-auth-title">{title}</h1>
+          {description && <p className="candidate-auth__intro">{description}</p>}
+          {children}
+        </section>
+        <CandidateAuthVisual />
+        <p className="candidate-sign-in__legal">
+          By signing in, you agree to our <span>Terms of Service</span> and <span>Privacy Policy</span>.
+        </p>
       </main>
     </div>
   )
@@ -48,7 +54,8 @@ function emailError(value: string, typeMismatch: boolean) {
 
 async function checkStaffRole(role: StaffRoleRoute['role'], token: string, signal: AbortSignal): Promise<RoleCheck> {
   try {
-    const response = await fetch(`/api/staff/access/${role}`, {
+    const path = role === 'recruiter' ? '/api/staff/recruiter' : `/api/staff/access/${role}`
+    const response = await fetch(path, {
       headers: { Authorization: `Bearer ${token}` },
       signal,
       cache: 'no-store',
@@ -76,6 +83,7 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
   const [verification, setVerification] = useState<Verification | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [message, setMessage] = useState('')
   const [emailHint, setEmailHint] = useState('')
@@ -189,63 +197,59 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
     }
   }
 
-  if (auth === undefined || signingOut || (auth && !result) || (workspace && !auth)) {
+  const description = `Sign in to your ${config.role === 'recruiter' ? 'recruiter / HR' : config.title.toLowerCase()} account.`
+
+  if (auth === undefined || signingOut || (auth && !result) || (workspace && !auth)
+    || (!workspace && result?.kind === 'allowed')) {
     return (
-      <StaffShell>
-        <p className="staff-auth__message staff-auth__message--neutral" role="status">
-          {signingOut ? 'Signing out…' : 'Checking staff access…'}
+      <StaffShell title="Welcome" description={description}>
+        <p className="candidate-auth__intro" role="status">
+          {signingOut ? 'Signing out…' : result?.kind === 'allowed' ? 'Opening your workspace…' : 'Checking staff access…'}
         </p>
       </StaffShell>
     )
   }
 
   if (auth && result) {
-    if (result.kind === 'allowed' && !workspace) {
+    if (result.kind === 'allowed' && workspace) {
+      const props = {
+        user: auth.session.user,
+        accessToken: auth.session.access_token,
+        onLogout: signOut,
+        message,
+      }
+      if (config.role === 'recruiter') return <RecruiterVacancyWorkspace key={props.user.id} {...props} />
+      if (config.role === 'admin') return <StaffAccountManagement key={props.user.id} {...props} />
+
+      const title = config.role === 'hiring_manager' ? 'Hiring Manager' : config.title
       return (
-        <StaffShell>
-          <p className="staff-auth__message staff-auth__message--neutral" role="status">Opening your workspace…</p>
-        </StaffShell>
+        <StaffPortalLayout {...props} sections={['dashboard']}>
+          <StaffHeading title={`${title} Dashboard`} description="Your staff account is signed in." />
+          <section className="staff-panel staff-access-panel">
+            <h2>Account access</h2>
+            <p>Signed in as {config.title}. No recruitment tasks are available for this role in the current release.</p>
+          </section>
+        </StaffPortalLayout>
       )
     }
 
     return (
-      <StaffShell>
-        <h1>
-          {result.kind === 'denied' ? 'Access denied' :
-            result.kind === 'error' ? 'Could not verify staff access' :
-              `${config.title} workspace`}
-        </h1>
-        {result.kind === 'allowed' && (
-          <>
-            <p className="staff-auth__intro">Signed in as <strong>{auth.session.user.email}</strong></p>
-            {config.role === 'admin' && (
-              <StaffAccountManagement
-                key={auth.session.user.id}
-                accessToken={auth.session.access_token}
-                adminId={auth.session.user.id}
-              />
-            )}
-          </>
-        )}
-        {result.kind === 'denied' && (
-          <p className="staff-auth__message" role="alert">
-            This account does not have {config.title.toLowerCase()} access.
+      <StaffShell title="Welcome" description={description}>
+        <div className="candidate-auth__form staff-sign-in__actions">
+          <p className="staff-sign-in__message" role="alert">
+            {result.kind === 'denied'
+              ? 'This account cannot access the selected staff workspace. Sign in with an authorised account.'
+              : result.kind === 'error' ? result.message : 'Opening your workspace…'}
           </p>
-        )}
-        {result.kind === 'error' && (
-          <p className="staff-auth__message" role="alert">{result.message}</p>
-        )}
-        {message && <p className="staff-auth__message" role="alert">{message}</p>}
-        <div className="staff-auth__actions">
+          {message && <p className="staff-sign-in__message" role="alert">{message}</p>}
           {result.kind === 'error' && (
-            <Button size="lg" className="staff-auth__primary" onPress={() => {
+            <Button size="xl" className="candidate-auth__submit" onPress={() => {
               setMessage('')
               setAttempt(value => value + 1)
             }}>Try again</Button>
           )}
-          <Button size="lg" color="secondary" className="staff-auth__secondary"
-            onPress={signOut} isDisabled={busy}>
-            Sign out
+          <Button size="xl" className="candidate-auth__submit" onPress={signOut} isDisabled={busy}>
+            Use another account
           </Button>
         </div>
       </StaffShell>
@@ -253,52 +257,57 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
   }
 
   return (
-    <StaffShell split>
-      <section className="staff-auth__content" aria-labelledby="staff-role-title">
-        <h1 id="staff-role-title">{config.title} sign-in</h1>
-        <p className="staff-auth__intro">Use the work account provided by your administrator.</p>
-        <form noValidate className="staff-auth__form" onSubmit={handleSubmit}>
-          <Input
-            ref={emailInput}
-            name="email"
-            type="email"
-            label="Work email"
-            autoComplete="email"
-            size="lg"
-            wrapperClassName="staff-auth__field"
-            isRequired
-            validationBehavior="aria"
-            isInvalid={Boolean(emailHint)}
-            hint={emailHint}
-            onChange={value => {
-              if (emailHint) setEmailHint(emailError(value, emailInput.current?.validity.typeMismatch ?? false))
-            }}
-            hideRequiredIndicator
-          />
-          <Input
-            ref={passwordInput}
-            name="password"
-            type="password"
-            label="Password"
-            autoComplete="current-password"
-            size="lg"
-            wrapperClassName="staff-auth__field"
-            inputClassName="staff-auth__password"
-            isRequired
-            validationBehavior="aria"
-            isInvalid={Boolean(passwordHint)}
-            hint={passwordHint}
-            onChange={value => {
-              if (passwordHint) setPasswordHint(value ? '' : 'Enter your password.')
-            }}
-            hideRequiredIndicator
-          />
-          <Button type="submit" size="xl" className="staff-auth__primary staff-auth__submit" isDisabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in'}
-          </Button>
-        </form>
-        {message && <p className="staff-auth__message" role="alert">{message}</p>}
-      </section>
+    <StaffShell title="Welcome" description={description}>
+      <form className="candidate-auth__form" noValidate onSubmit={handleSubmit}>
+        <Input
+          ref={emailInput}
+          name="email"
+          type="email"
+          label="Email address"
+          autoComplete="email"
+          placeholder="name@company.com"
+          size="lg"
+          wrapperClassName="candidate-sign-in__input"
+          isRequired
+          validationBehavior="aria"
+          isInvalid={Boolean(emailHint)}
+          hint={emailHint}
+          onChange={value => {
+            if (emailHint) setEmailHint(emailError(value, emailInput.current?.validity.typeMismatch ?? false))
+          }}
+          hideRequiredIndicator
+        />
+        <Input
+          ref={passwordInput}
+          name="password"
+          type="password"
+          label="Password"
+          autoComplete="current-password"
+          placeholder="Enter your password"
+          size="lg"
+          wrapperClassName="candidate-auth__password candidate-sign-in__input"
+          inputClassName="candidate-auth__password-input"
+          isRequired
+          validationBehavior="aria"
+          isInvalid={Boolean(passwordHint)}
+          hint={passwordHint}
+          onChange={value => {
+            if (passwordHint) setPasswordHint(value ? '' : 'Enter your password.')
+          }}
+          hideRequiredIndicator
+        />
+        <button type="button" className="candidate-sign-in__recovery staff-sign-in__help"
+          aria-expanded={showHelp} aria-controls="staff-password-help" onClick={() => setShowHelp(!showHelp)}>
+          Forgot your password?
+        </button>
+        <p id="staff-password-help" className="staff-sign-in__message" hidden={!showHelp}>
+          Contact your administrator for help with your staff password.
+        </p>
+        {message && <p className="staff-sign-in__message" role="alert">{message}</p>}
+        <Button type="submit" size="xl" className="candidate-auth__submit" isDisabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </Button>
+      </form>
     </StaffShell>
   )
 }

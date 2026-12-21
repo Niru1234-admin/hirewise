@@ -1,109 +1,65 @@
-import { useEffect, useState } from 'react'
-import { ChevronRight } from '@untitledui/icons'
-import { Button } from '@/components/base/buttons/button'
+﻿import { useState } from 'react'
+import { CandidateDate, CandidatePageError, CandidatePageHeading } from './CandidatePageParts'
+import { CandidatePortalIcon } from './CandidatePortalLayout'
+import { vacancyPath } from './candidateRoutes'
+import { useCandidateResource } from './useCandidateResource'
 
 type Vacancy = {
   id: string
   title: string
+  description: string
   deadline?: string | null
 }
 
-type VacancyState =
-  | { status: 'loading' }
-  | { status: 'ready'; vacancies: Vacancy[] }
-  | { status: 'error' }
-
-const deadlineFormatter = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'long',
-  timeStyle: 'short',
-  timeZone: 'Asia/Colombo',
-})
-
 export default function VacancyList({ accessToken }: { accessToken: string }) {
-  const [state, setState] = useState<VacancyState>({ status: 'loading' })
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    async function loadVacancies() {
-      try {
-        const response = await fetch('/api/vacancies', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal: controller.signal,
-        })
-
-        if (!response.ok) {
-          throw new Error('Vacancy request failed')
-        }
-
-        const vacancies: Vacancy[] = await response.json()
-
-        if (!controller.signal.aborted) {
-          setState({ status: 'ready', vacancies })
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setState({ status: 'error' })
-        }
-      }
-    }
-
-    void loadVacancies()
-    return () => controller.abort()
-  }, [accessToken, attempt])
-
-  function retry() {
-    setState({ status: 'loading' })
-    setAttempt(previous => previous + 1)
-  }
-
-  if (state.status === 'loading') {
-    return <p className="candidate-dashboard__state" role="status">Loading open roles…</p>
-  }
-
-  if (state.status === 'error') {
-    return (
-      <div className="candidate-dashboard__state">
-        <p role="alert">Couldn’t load open roles.</p>
-        <Button color="tertiary" className="candidate-dashboard__action" onPress={retry}>
-          Try again
-        </Button>
-      </div>
-    )
-  }
-
-  if (state.vacancies.length === 0) {
-    return <p className="candidate-dashboard__state" role="status">No open roles right now.</p>
-  }
+  const { state, retry } = useCandidateResource<Vacancy[]>('/api/vacancies', accessToken)
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLocaleLowerCase()
+  const matches = state.kind === 'ready'
+    ? state.data.filter(role => [role.title, role.description].some(text => text?.toLocaleLowerCase().includes(query)))
+    : []
 
   return (
-    <ul className="candidate-dashboard__vacancies" aria-labelledby="candidate-view-title" role="list">
-      {state.vacancies.map(vacancy => {
-        const deadline = vacancy.deadline ? new Date(vacancy.deadline) : null
-
-        return (
-          <li key={vacancy.id}>
-            <Button
-              href={`/careers/vacancies/${encodeURIComponent(vacancy.id)}`}
-              color="tertiary"
-              className="candidate-dashboard__vacancy-link"
-              aria-labelledby={`vacancy-title-${vacancy.id}`}
-              iconTrailing={<ChevronRight aria-hidden="true" />}
-            >
-              <span id={`vacancy-title-${vacancy.id}`} className="candidate-dashboard__vacancy-title">
-                {vacancy.title}
-              </span>
-              {deadline && Number.isFinite(deadline.getTime()) && (
-                <span className="candidate-dashboard__meta">
-                  Closes <time dateTime={vacancy.deadline ?? undefined}>{deadlineFormatter.format(deadline)}</time>
-                  {' (Sri Lanka time)'}
-                </span>
-              )}
-            </Button>
-          </li>
-        )
-      })}
-    </ul>
+    <div className="candidate-page">
+      <div className="candidate-page__list-toolbar">
+        <CandidatePageHeading title="Jobs" />
+        {state.kind === 'ready' && state.data.length > 0 && (
+          <input className="candidate-page__field" type="search" aria-label="Search jobs"
+            placeholder="Search jobs" value={search} onChange={event => setSearch(event.target.value)} />
+        )}
+      </div>
+      {state.kind === 'loading' && <p role="status">Loading open roles…</p>}
+      {state.kind === 'error' && <CandidatePageError retry={retry}>
+        {state.status === 401 ? 'Your session has expired. Please sign in again.' : 'Couldn’t load open roles.'}
+      </CandidatePageError>}
+      {state.kind === 'ready' && (
+        <>
+          <p className="candidate-page__count" role="status">{matches.length} {matches.length === 1 ? 'open role' : 'open roles'}</p>
+          {matches.length === 0 ? (
+            <section className="candidate-page__panel candidate-page__empty">
+              <h2>{query ? 'No jobs match your search' : 'No open roles right now'}</h2>
+              {query && <button type="button" className="candidate-page__button" onClick={() => setSearch('')}>Clear search</button>}
+            </section>
+          ) : (
+            <ul className="candidate-page__job-grid" aria-label="Open roles" role="list">
+              {matches.map(role => (
+                <li key={role.id} className="candidate-page__panel candidate-page__job">
+                  <h2>{role.title}</h2>
+                  <p>Surge Global</p>
+                  <div className="candidate-page__job-footer">
+                    {role.deadline && <span className="candidate-page__icon-text">
+                      <CandidatePortalIcon name="calendar" /> <span>Closes <CandidateDate value={role.deadline} format="short" /></span>
+                    </span>}
+                    <a className="candidate-page__text-link" href={vacancyPath(role.id)} aria-label={'View job: ' + role.title}>
+                      View job <CandidatePortalIcon name="right" />
+                    </a>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
   )
 }

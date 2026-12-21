@@ -1,8 +1,21 @@
-import { type FormEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isAuthRetryableFetchError, isAuthSessionMissingError, type Session } from '@supabase/supabase-js'
+import { Button } from '@/components/base/buttons/button'
+import { Input } from '@/components/base/input/input'
 import { supabase } from '../supabase'
+import { CandidateAuthBrand, CandidateAuthVisual } from './CandidateAuthVisual'
+import { readCandidateTheme } from './candidateRoutes'
+import './candidate-account.css'
 
 const resetPath = '/candidate/reset-password'
+const recoveryCopy = {
+  request: ['Reset password', 'Enter your email address to request a password recovery link.'],
+  requested: ['Check your email', 'If an account exists for this address, a password recovery link will be sent. Check your inbox and spam folder.'],
+  checking: ['Checking your recovery link', ''],
+  verified: ['Choose a new password', 'Enter and confirm your new password after opening the verified recovery link.'],
+  complete: ['Password updated', 'Your password has been changed. Sign in with your new password.'],
+  expired: ['Recovery link unavailable', 'This recovery link is invalid, expired or already used. You can request another link.'],
+} as const
 const initialUrl = new URL(window.location.href)
 const hash = new URLSearchParams(initialUrl.hash.slice(1))
 const isResetRoute = initialUrl.pathname.replace(/\/$/, '') === resetPath
@@ -79,10 +92,6 @@ if (hasRecoveryRedirect && !hasAuthError) {
   }, expireUncheckedCallback)
 }
 
-const formClass = 'max-w-sm space-y-3'
-const fieldClass = 'mt-1 w-full rounded-md border px-3 py-2'
-const buttonClass = 'rounded-md border px-4 py-2 disabled:opacity-60'
-
 export default function CandidatePasswordReset() {
   const access = useSyncExternalStore(subscribeToRecovery, readRecovery)
   const [requested, setRequested] = useState(false)
@@ -90,6 +99,14 @@ export default function CandidatePasswordReset() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const pending = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const state = complete ? 'complete' : requested ? 'requested' : access.kind
+  const previousState = useRef(state)
+
+  useEffect(() => {
+    if (previousState.current !== state) heading.current?.focus()
+    previousState.current = state
+  }, [state])
 
   async function requestLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -168,41 +185,52 @@ export default function CandidatePasswordReset() {
     }
   }
 
+  const [title, intro] = recoveryCopy[state]
+  const request = state === 'request' || state === 'expired'
+
   return (
-    <main className="mx-auto max-w-xl space-y-4 px-5 py-10">
-      <h1 className="text-2xl font-semibold">Reset your candidate password</h1>
-
-      {complete ? (
-        <p role="status">Password updated. You can sign in with your new password.</p>
-      ) : access.kind === 'checking' ? (
-        <p role="status">Checking your password reset link…</p>
-      ) : access.kind === 'verified' ? (
-        <form className={formClass} onSubmit={updatePassword}>
-          <label className="block">
-            New password
-            <input className={fieldClass} name="password" type="password" autoComplete="new-password" required disabled={busy} />
-          </label>
-          <label className="block">
-            Confirm new password
-            <input className={fieldClass} name="confirmation" type="password" autoComplete="new-password" required disabled={busy} />
-          </label>
-          <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save new password'}</button>
-        </form>
-      ) : requested ? (
-        <p role="status">If the address is eligible for recovery, check your inbox for a password reset link.</p>
-      ) : (
-        <form className={formClass} onSubmit={requestLink}>
-          {access.kind === 'expired' && <p role="alert">This reset link is invalid or expired. Request a new link.</p>}
-          <label className="block">
-            Email address
-            <input className={fieldClass} name="email" type="email" autoComplete="email" required disabled={busy} />
-          </label>
-          <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'}</button>
-        </form>
-      )}
-
-      {message && <p role="alert">{message}</p>}
-      {!busy && <a className="underline" href="/candidate">Back to candidate sign-in</a>}
-    </main>
+    <div className={'candidate-auth candidate-sign-in candidate-account candidate-account--recovery candidate-account--' + state}
+      data-theme={readCandidateTheme()}>
+      <main className="candidate-auth__layout">
+        <section className="candidate-auth__content" aria-labelledby="candidate-auth-title">
+          <CandidateAuthBrand />
+          <h1 id="candidate-auth-title" ref={heading} tabIndex={-1}>{title}</h1>
+          {intro && <p className="candidate-auth__intro" role={state === 'expired' ? 'alert' : undefined}>{intro}</p>}
+          {(request || state === 'verified') && (
+            <form className="candidate-auth__form" onSubmit={request ? requestLink : updatePassword}>
+              {request ? <Input label="Email address" name="email" type="email" autoComplete="email"
+                placeholder="you@example.com" wrapperClassName="candidate-sign-in__input" size="lg"
+                isRequired isDisabled={busy} hideRequiredIndicator />
+                : <>
+                  <Input label="New password" name="password" type="password" autoComplete="new-password"
+                    placeholder="Enter new password" wrapperClassName="candidate-auth__password candidate-sign-in__input"
+                    inputClassName="candidate-auth__password-input" size="lg" isRequired isDisabled={busy} hideRequiredIndicator />
+                  <Input label="Confirm password" name="confirmation" type="password" autoComplete="new-password"
+                    placeholder="Confirm new password" wrapperClassName="candidate-auth__password candidate-sign-in__input"
+                    inputClassName="candidate-auth__password-input" size="lg" isRequired isDisabled={busy} hideRequiredIndicator />
+                </>}
+              <Button type="submit" size="xl" className="candidate-auth__submit" isDisabled={busy}>
+                {state === 'verified' ? (busy ? 'Updating…' : 'Update password')
+                  : busy ? 'Sending…' : state === 'expired' ? 'Send new link' : 'Send reset link'}
+              </Button>
+            </form>
+          )}
+          {(state === 'requested' || state === 'complete') && (
+            <Button href="/candidate" size="xl" className="candidate-auth__submit candidate-account__primary">
+              Back to sign in
+            </Button>
+          )}
+          {state === 'checking' && <p role="status">Verifying your recovery link…</p>}
+          {message && <p className="candidate-auth__message" role="alert">{message}</p>}
+          {state === 'requested'
+            ? <button className="candidate-account__secondary" type="button" onClick={() => {
+                changeRecovery({ kind: 'request' })
+                setRequested(false)
+              }}>Request another link</button>
+            : state !== 'complete' && <a className="candidate-account__secondary" href="/candidate">Back to sign in</a>}
+        </section>
+        <CandidateAuthVisual />
+      </main>
+    </div>
   )
 }
