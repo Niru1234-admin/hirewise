@@ -1,3 +1,10 @@
+export const recruiterRoute = {
+  role: 'recruiter',
+  title: 'Recruiter / HR',
+  signInPath: '/staff/sign-in',
+  workspacePath: '/staff/recruiter',
+} as const
+
 export const staffRoleRoutes = [
   {
     role: 'interviewer',
@@ -25,7 +32,7 @@ export const staffRoleRoutes = [
   },
 ] as const
 
-export type StaffRoleRoute = (typeof staffRoleRoutes)[number]
+export type StaffRoleRoute = (typeof staffRoleRoutes)[number] | typeof recruiterRoute
 
 export function resolveStaffRoleRoute(pathname: string) {
   const path = pathname.replace(/\/$/, '')

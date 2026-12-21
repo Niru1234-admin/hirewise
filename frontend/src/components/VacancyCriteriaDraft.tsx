@@ -141,9 +141,10 @@ export default function VacancyCriteriaDraft({
   const showEditor = editableDraft !== null && editing
 
   return (
-    <section aria-labelledby={titleId} className="min-w-0 space-y-3 rounded-md border p-4">
+    <section aria-labelledby={titleId} className="staff-workflow-card min-w-0 space-y-3">
       <h3 id={titleId} className="font-semibold">Draft screening criteria</h3>
 
+      {result?.status === 'not_started' && <p>Generate a draft from the job description, then review it before approving.</p>}
       {view.kind === 'loading' && (
         <p role="status">
           {view.method === 'POST' ? 'Drafting skills…' : 'Loading criteria draft…'}
@@ -182,8 +183,9 @@ export default function VacancyCriteriaDraft({
         <>
           <p role="status" className="text-sm">
             {showSaved ? 'Draft changes saved.' : draft.edited ? 'Recruiter-edited draft.' : 'AI-drafted skills for review.'}
+            {editableDraft && ` Revision ${editableDraft.revision}.`}
           </p>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="staff-criteria-groups">
             {groups.map(({ priority, heading }) => {
               const skills = draft.criteria.filter(skill => skill.priority === priority)
               return (
@@ -192,13 +194,13 @@ export default function VacancyCriteriaDraft({
                   {skills.length === 0 ? (
                     <p className="text-sm">None identified.</p>
                   ) : (
-                    <ul className="mt-1 list-disc space-y-2 pl-5 text-sm">
+                    <ul className="text-sm">
                       {skills.map(skill => (
                         <li key={skill.name} className="[overflow-wrap:anywhere]">
                           <p className="font-medium">{skill.name}</p>
                           {skill.source_excerpt.trim() &&
                             skill.source_excerpt.trim().toLowerCase() !== skill.name.trim().toLowerCase() && (
-                              <p>{skill.source_excerpt}</p>
+                              <details><summary>View source</summary><p>{skill.source_excerpt}</p></details>
                             )}
                         </li>
                       ))}

@@ -1,26 +1,28 @@
-.staff-accounts { width: 100%; margin: 28px 0; color: #17171b; }
-.staff-accounts__header { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-.staff-accounts h2, .staff-accounts h3 { margin: 0; }
-.staff-accounts__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.staff-accounts button { border: 1px solid #d6d3d4; background: #fff; padding: 9px 12px; border-radius: 7px; color: #17171b; font: inherit; cursor: pointer; }
-.staff-accounts button:disabled { cursor: not-allowed; opacity: .5; }
-.staff-accounts button.staff-accounts__primary { background: #b91f34; border-color: #b91f34; color: #fff; }
-.staff-accounts button.staff-accounts__danger { color: #a31c30; }
-.staff-accounts button:focus-visible, .staff-accounts input:focus-visible, .staff-accounts select:focus-visible { outline: 2px solid #b91f34; outline-offset: 2px; }
-.staff-accounts__form { border: 1px solid #dedadb; padding: 20px; border-radius: 12px; margin-bottom: 20px; background: #fff; }
-.staff-accounts fieldset { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 14px; min-width: 0; }
-.staff-accounts label { display: grid; gap: 6px; font-weight: 500; }
-.staff-accounts input, .staff-accounts select { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #ccc7c9; border-radius: 7px; background: #fff; color: inherit; font: inherit; }
-.staff-accounts__email { overflow-wrap: anywhere; margin: 0; }
-.staff-accounts__muted { display: block; font-size: .875rem; color: #57545d; margin: 4px 0; overflow-wrap: anywhere; }
-.staff-accounts__table-scroll { overflow-x: auto; border: 1px solid #dedadb; border-radius: 10px; }
-.staff-accounts table { width: 100%; border-collapse: collapse; min-width: 580px; text-align: left; }
-.staff-accounts th, .staff-accounts td { padding: 14px 12px; border-bottom: 1px solid #ede9eb; vertical-align: middle; }
-.staff-accounts th { background: #f7f6f5; font-size: .875rem; }
-.staff-accounts tr:last-child td { border-bottom: 0; }
-.staff-accounts__status { display: inline-block; padding: 4px 9px; border-radius: 20px; font-size: .875rem; white-space: nowrap; font-weight: 500; }
-.staff-accounts__status.is-active { color: #176348; background: #e7f5ef; }
-.staff-accounts__status.is-inactive { color: #55545d; background: #efedef; }
-.staff-accounts__success, .staff-accounts__error { padding: 12px; border-radius: 7px; }
-.staff-accounts__success { background: #e7f5ef; color: #176348; }
-.staff-accounts__error { background: #fff0f1; color: #9c1c30; }
+.staff-account-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.staff-account-status > .staff-button {
+  align-self: flex-end;
+  margin-top: auto;
+}
+
+@media (min-width: 901px) {
+  .staff-account-editor {
+    min-height: 440px;
+  }
+}
+
+@media (min-width: 801px) {
+  .staff-filters.staff-account-filters {
+    grid-template-columns: minmax(0, 360px) repeat(2, minmax(0, 240px));
+  }
+}
+
+@media (max-width: 900px) {
+  .staff-account-status > .staff-button {
+    margin-top: 12px;
+  }
+}

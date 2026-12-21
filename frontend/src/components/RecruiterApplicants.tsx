@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent, RefObject } from 'react'
-import { Button } from './base/buttons/button'
+import type { FormEvent, ReactNode, RefObject } from 'react'
 import ApplicantFiltersForm from './ApplicantFiltersForm'
 import ApplicantMatchScore, { type ApplicantMatchFields } from './ApplicantMatchScore'
 import SubmittedCv from './SubmittedCv'
 import CvProfile from './CvProfile'
-import VacancyCriteriaDraft from './VacancyCriteriaDraft'
+import { StaffBack, StaffBadge, StaffHeading, StaffTable } from './StaffPortalLayout'
 
 type Vacancy = { id: string; title: string }
 
@@ -49,7 +48,7 @@ const submissionDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo',
 })
 
-function useRecruiterData<T>(path: string, accessToken: string) {
+function useRecruiterData<T>(path: string, accessToken: string, fallbackPath?: string) {
   const [state, setState] = useState<LoadState<T>>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -58,11 +57,15 @@ function useRecruiterData<T>(path: string, accessToken: string) {
 
     async function load() {
       try {
-        const response = await fetch(path, {
+        const options: RequestInit = {
           headers: { Authorization: `Bearer ${accessToken}` },
           cache: 'no-store',
           signal: controller.signal,
-        })
+        }
+        let response = await fetch(path, options)
+        if (fallbackPath && [404, 500, 502, 503, 504].includes(response.status) && !controller.signal.aborted) {
+          response = await fetch(fallbackPath, options)
+        }
         if (controller.signal.aborted) return
 
         if (!response.ok) {
@@ -84,7 +87,7 @@ function useRecruiterData<T>(path: string, accessToken: string) {
 
     void load()
     return () => controller.abort()
-  }, [path, accessToken, attempt])
+  }, [path, accessToken, attempt, fallbackPath])
 
   const retry = useCallback(() => {
     setState({ kind: 'loading' })
@@ -98,7 +101,7 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
     <div className="space-y-2">
       <p role="alert">{message}</p>
-      <Button className="staff-auth__primary" onPress={retry}>Try again</Button>
+      <button type="button" className="staff-button" onClick={retry}>Try again</button>
     </div>
   )
 }
@@ -109,16 +112,20 @@ function ApplicantStageDetail({
   accessToken,
   onBack,
   onStageSaved,
+  initialPanel,
 }: {
   vacancyId: string
   applicationId: string
   accessToken: string
   onBack: () => void
   onStageSaved: (status: NextStage) => void
+  initialPanel: 'cv' | 'stage'
 }) {
   const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/applicants/${encodeURIComponent(applicationId)}`
   const { state, retry, setState } = useRecruiterData<ApplicantDetail>(path, accessToken)
-  const heading = useRef<HTMLHeadingElement>(null)
+  const heading = useRef<HTMLDivElement>(null)
+  const confirmation = useRef<HTMLDialogElement>(null)
+  const [panel, setPanel] = useState(initialPanel)
   const pendingSave = useRef<AbortController | null>(null)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -127,6 +134,8 @@ function ApplicantStageDetail({
 
   const nextAction = state.kind === 'ready' ? stageActions[state.data.status] : undefined
   const canReject = state.kind === 'ready' && rejectableStatuses.has(state.data.status)
+  const withdrawn = state.kind === 'ready' && state.data.status === 'withdrawn'
+  const reviewingCv = !withdrawn && panel === 'cv'
 
   useEffect(() => {
     heading.current?.focus()
@@ -199,122 +208,101 @@ function ApplicantStageDetail({
   }
 
   return (
-    <section
-      className="space-y-4 rounded-md border p-4"
-      aria-labelledby="application-detail-title"
-    >
-      <h3
-        id="application-detail-title"
-        ref={heading}
-        tabIndex={-1}
-        className="font-semibold"
-      >
-        Application details
-      </h3>
-
-      <button
-        type="button"
-        onClick={onBack}
-        className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2"
-      >
-        Back to applicants
-      </button>
-
-      {state.kind === 'loading' && <p role="status">Loading application details…</p>}
+    <div className="staff-applicant-detail" ref={heading} tabIndex={-1}>
+      <StaffBack onClick={onBack} disabled={saving}>Back to applicants</StaffBack>
+      {state.kind === 'loading' && <p className="staff-panel staff-state" role="status">Loading application details…</p>}
       {state.kind === 'error' && <LoadError message={state.message} retry={retry} />}
-
       {state.kind === 'ready' && (
-        <dl className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <dt>Current stage</dt>
-            <dd className="font-semibold capitalize">
-              {state.data.status.replace(/_/g, ' ')}
-            </dd>
+        <>
+          <StaffHeading title={state.data.candidate_name}
+            description={`${state.data.vacancy_title} · Application submitted ${submissionDate.format(new Date(state.data.submitted_at))}`} />
+          {!withdrawn && <nav className="staff-tabs" aria-label="Application detail">
+            <button type="button" aria-current={panel === 'cv' ? 'page' : undefined} disabled={saving}
+              onClick={() => setPanel('cv')}>CV review</button>
+            <button type="button" aria-current={panel === 'stage' ? 'page' : undefined} disabled={saving}
+              onClick={() => setPanel('stage')}>Application progress</button>
+          </nav>}
+          {saveError && <p className="staff-feedback staff-feedback--error" role="alert">{saveError}</p>}
+          {notice && <p className="staff-feedback" role="status">{notice}</p>}
+          <div className="staff-split staff-panel">
+            <div className="staff-split__main staff-workflow">
+              {reviewingCv ? (
+                <CvProfile path={`${path}/cv-profile`} accessToken={accessToken} />
+              ) : (
+                <>
+                  <h2>Application progress</h2>
+                  <dl className="staff-facts">
+                    <div><dt>Submitted</dt><dd><time dateTime={state.data.submitted_at}>
+                      {submissionDate.format(new Date(state.data.submitted_at))}
+                    </time></dd></div>
+                    <div><dt>Current stage</dt><dd><StaffBadge value={state.data.status} /></dd></div>
+                  </dl>
+                  {state.data.status === 'withdrawn' && <p>The candidate withdrew this application. Its stage cannot be changed.</p>}
+                  {(nextAction || canReject) && (
+                    <form onSubmit={submitStage} className="staff-form staff-divider">
+                      <h3>Review and next step</h3>
+                      <label>Decision reason
+                        <textarea value={reason} onChange={event => setReason(event.target.value)}
+                          maxLength={500} rows={3} required disabled={saving} />
+                      </label>
+                      <div className="staff-inline-actions">
+                        {canReject && <button type="button" className="staff-button"
+                          onClick={() => confirmation.current?.showModal()}
+                          disabled={saving || !reason.trim()}>Reject application</button>}
+                        {nextAction && <button type="submit" className="staff-button staff-button--primary"
+                          disabled={saving || !reason.trim()}>{nextAction.label}</button>}
+                      </div>
+                      {saving && <p role="status">Saving stage change…</p>}
+                    </form>
+                  )}
+                  <dialog ref={confirmation} className="staff-dialog" aria-labelledby="staff-reject-title">
+                    <h2 id="staff-reject-title">Record rejection?</h2>
+                    <p>This decision will change the application stage to rejected.</p>
+                    <div className="staff-form-actions">
+                      <button type="button" className="staff-button" onClick={() => confirmation.current?.close()}>Cancel</button>
+                      <button type="button" className="staff-button staff-button--primary" onClick={() => {
+                        confirmation.current?.close()
+                        void saveStage('rejected')
+                      }}>Record rejection</button>
+                    </div>
+                  </dialog>
+                </>
+              )}
+            </div>
+            <aside className="staff-split__side staff-workflow">
+              {reviewingCv ? <>
+                <h2>Submitted CV</h2>
+                <SubmittedCv path={`${path}/cv`} accessToken={accessToken} />
+                <div className="staff-divider">
+                  <h3>Review details</h3>
+                  <dl className="staff-facts">
+                    <div><dt>Current stage</dt><dd><StaffBadge value={state.data.status} /></dd></div>
+                  </dl>
+                  <button type="button" className="staff-button staff-button--primary" onClick={() => setPanel('stage')}>
+                    Review stage
+                  </button>
+                </div>
+              </> : <>
+                <h2>Application summary</h2>
+                <dl className="staff-facts">
+                  <div><dt>Vacancy</dt><dd>{state.data.vacancy_title}</dd></div>
+                  <div><dt>Current stage</dt><dd><StaffBadge value={state.data.status} /></dd></div>
+                </dl>
+                {withdrawn ? <SubmittedCv path={`${path}/cv`} accessToken={accessToken} />
+                  : <button type="button" className="staff-button" onClick={() => setPanel('cv')}>Review CV evidence</button>}
+              </>}
+            </aside>
           </div>
-          <div>
-            <dt>Applicant</dt>
-            <dd className="[overflow-wrap:anywhere]">{state.data.candidate_name}</dd>
-          </div>
-          <div>
-            <dt>Vacancy</dt>
-            <dd>{state.data.vacancy_title}</dd>
-          </div>
-          <div>
-            <dt>Submitted (Sri Lanka time)</dt>
-            <dd>
-              <time dateTime={state.data.submitted_at}>
-                {submissionDate.format(new Date(state.data.submitted_at))}
-              </time>
-            </dd>
-          </div>
-        </dl>
+        </>
       )}
-      {state.kind === 'ready' && (
-        <SubmittedCv
-          key={`submitted-cv-${applicationId}`}
-          path={`${path}/cv`}
-          accessToken={accessToken}
-        />
-      )}
-      {state.kind === 'ready' && (
-        <CvProfile
-          key={applicationId}
-          path={`${path}/cv-profile`}
-          accessToken={accessToken}
-        />
-      )}
-
-      {saveError && <p role="alert">{saveError}</p>}
-      {notice && <p role="status">{notice}</p>}
-
-      {(nextAction || canReject) && (
-        <form onSubmit={submitStage} className="grid max-w-lg gap-2 border-t pt-4">
-          <label htmlFor="application-stage-reason">Reason for the stage change</label>
-          <textarea
-            id="application-stage-reason"
-            className="w-full rounded-md border p-2"
-            value={reason}
-            onChange={event => setReason(event.target.value)}
-            maxLength={500}
-            rows={3}
-            required
-            disabled={saving}
-          />
-
-          <div className="flex flex-wrap gap-2">
-            {nextAction && (
-              <button
-                type="submit"
-                disabled={saving || !reason.trim()}
-                className="rounded-md border bg-white px-3 py-2 text-sm font-medium text-black focus-visible:outline-2 disabled:opacity-50"
-              >
-                {nextAction.label}
-              </button>
-            )}
-
-            {canReject && (
-              <button
-                type="button"
-                onClick={() => void saveStage('rejected')}
-                disabled={saving || !reason.trim()}
-                className="rounded-md border border-red-700 bg-white px-3 py-2 text-sm font-medium text-red-800 focus-visible:outline-2 disabled:opacity-50"
-              >
-                Reject application
-              </button>
-            )}
-          </div>
-
-          {saving && <p role="status">Saving stage change…</p>}
-        </form>
-      )}
-    </section>
+    </div>
   )
 }
 
 type ApplicantListProps = {
   vacancyId: string
   accessToken: string
-  rankingRefresh: number
+  vacancyControl: ReactNode
 }
 
 type ApplicantListResultsProps = ApplicantListProps & {
@@ -322,93 +310,76 @@ type ApplicantListResultsProps = ApplicantListProps & {
   filterQuery: string
   sortControl: RefObject<HTMLSelectElement | null>
   selectedApplicationId: string | null
-  setSelectedApplicationId: (id: string | null) => void
+  selectApplication: (applicant: ListedApplicant | null) => void
+  initialPanel: 'cv' | 'stage'
   manualReviewOnly: boolean
-  setManualReviewOnly: (checked: boolean) => void
 }
 
-function ApplicantList({ refreshRanking, ...props }: ApplicantListProps & { refreshRanking: () => void }) {
+function ApplicantList({ vacancyControl, ...props }: ApplicantListProps) {
   const [rankByMatch, setRankByMatch] = useState(false)
-  const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
+  const [selected, selectApplication] = useState<ListedApplicant | null>(null)
   const [manualReviewOnly, setManualReviewOnly] = useState(false)
   const [appliedFilters, setAppliedFilters] = useState({ query: '', revision: 0 })
   const sortControl = useRef<HTMLSelectElement>(null)
 
   return (
-    <div className="min-w-0 space-y-3">
-      <div hidden={selectedApplicationId !== null}>
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-              Sort applicants
-              <select
-                ref={sortControl}
-                className="min-w-0 rounded-md border px-2 py-2 focus-visible:outline-2"
-                value={rankByMatch ? 'match' : 'recent'}
-                onChange={event => setRankByMatch(event.target.value === 'match')}
-              >
-                <option value="recent">Newest first</option>
-                <option value="match">CV match score</option>
-              </select>
-            </label>
-            {rankByMatch && (
-              <button
-                type="button"
-                className="rounded-md border px-3 py-2 text-sm focus-visible:outline-2"
-                onClick={refreshRanking}
-              >
-                Refresh ranking
-              </button>
-            )}
-          </div>
-          <ApplicantFiltersForm
-            onApply={query => setAppliedFilters(current => ({ query, revision: current.revision + 1 }))}
-            onClear={() => {
-              setAppliedFilters(current => ({ ...current, query: '' }))
-              setManualReviewOnly(false)
-            }}
-          />
-        </div>
+    <>
+      <div hidden={selected !== null}>
+        <StaffHeading title="Applicants" description="Review CVs and screening evidence. Decisions remain with the hiring team." />
+        <ApplicantFiltersForm
+          vacancyControl={vacancyControl}
+          sortControl={<label>Sort by
+            <select ref={sortControl} value={rankByMatch ? 'match' : 'recent'}
+              onChange={event => setRankByMatch(event.target.value === 'match')}>
+              <option value="recent">Newest first</option>
+              <option value="match">CV match score</option>
+            </select>
+          </label>}
+          reviewControl={<label className="staff-check">
+            <input type="checkbox" checked={manualReviewOnly} onChange={event => setManualReviewOnly(event.target.checked)} />
+            Manual review only
+          </label>}
+          onApply={query => setAppliedFilters(current => ({ query, revision: current.revision + 1 }))}
+          onClear={() => {
+            setAppliedFilters(current => ({ ...current, query: '' }))
+            setManualReviewOnly(false)
+          }}
+        />
       </div>
       <ApplicantListResults
-        key={`${rankByMatch ? 'match' : 'recent'}:${appliedFilters.revision}:${appliedFilters.query}`}
+        key={`${props.vacancyId}:${rankByMatch ? 'match' : 'recent'}:${appliedFilters.revision}:${appliedFilters.query}`}
         {...props}
+        vacancyControl={vacancyControl}
         rankByMatch={rankByMatch}
         filterQuery={appliedFilters.query}
         sortControl={sortControl}
-        selectedApplicationId={selectedApplicationId}
-        setSelectedApplicationId={setSelectedApplicationId}
+        selectedApplicationId={selected?.application_id ?? null}
+        selectApplication={selectApplication}
+        initialPanel={selected && ['withdrawn', 'shortlisted', 'rejected'].includes(selected.status) ? 'stage' : 'cv'}
         manualReviewOnly={manualReviewOnly}
-        setManualReviewOnly={setManualReviewOnly}
       />
-    </div>
+    </>
   )
 }
 
 function ApplicantListResults({
   vacancyId,
   accessToken,
-  rankingRefresh,
   rankByMatch,
   filterQuery,
   sortControl,
   selectedApplicationId,
-  setSelectedApplicationId,
+  selectApplication,
+  initialPanel,
   manualReviewOnly,
-  setManualReviewOnly,
 }: ApplicantListResultsProps) {
-  const list = rankByMatch ? 'ranked-applicants' : 'applicants'
-  const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}/${list}`
-  const requestPath = filterQuery ? `${path}?${filterQuery}` : path
-  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(requestPath, accessToken)
-  const lastRankingRefresh = useRef(rankingRefresh)
+  const path = `${vacanciesPath}/${encodeURIComponent(vacancyId)}`
+  const query = filterQuery ? `?${filterQuery}` : ''
+  const fallback = rankByMatch ? undefined : `${path}/applicants${query}`
+  const { state, retry, setState } = useRecruiterData<ListedApplicant[]>(
+    `${path}/ranked-applicants${query}`, accessToken, fallback,
+  )
   const returnFocusTo = useRef<string | null>(null)
-
-  useEffect(() => {
-    if (lastRankingRefresh.current === rankingRefresh) return
-    lastRankingRefresh.current = rankingRefresh
-    if (rankByMatch && selectedApplicationId === null) retry()
-  }, [rankingRefresh, rankByMatch, retry, selectedApplicationId])
 
   useEffect(() => {
     const target = returnFocusTo.current
@@ -428,6 +399,7 @@ function ApplicantListResults({
       <ApplicantStageDetail
         vacancyId={vacancyId}
         applicationId={selectedApplicationId}
+        initialPanel={initialPanel}
         accessToken={accessToken}
         onStageSaved={status => {
           setState(current => {
@@ -445,169 +417,99 @@ function ApplicantListResults({
         }}
         onBack={() => {
           returnFocusTo.current = selectedApplicationId
-          setSelectedApplicationId(null)
+          selectApplication(null)
           retry()
         }}
       />
     )
   }
 
-  if (state.kind === 'loading') return <p role="status">Loading applicants…</p>
-  if (state.kind === 'error') return <LoadError message={state.message} retry={retry} />
-  if (state.data.length === 0) {
-    return (
-      <p role="status">
-        {filterQuery ? 'No applications match these filters.' : 'No applications for this vacancy yet.'}
-      </p>
-    )
-  }
+  if (state.kind === 'loading') return <p className="staff-panel staff-state" role="status">Loading applicants…</p>
+  if (state.kind === 'error') return <div className="staff-panel staff-state"><LoadError message={state.message} retry={retry} /></div>
 
-  const reviewApplicants = state.data.filter(applicant => applicant.cv_needs_review)
-  const visibleApplicants = manualReviewOnly ? reviewApplicants : state.data
+  const filteredApplicants = manualReviewOnly ? state.data.filter(applicant => applicant.cv_needs_review) : state.data
+  const visibleApplicants = rankByMatch ? filteredApplicants : [...filteredApplicants].sort(
+    (a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at)
+      || a.application_id.localeCompare(b.application_id),
+  )
 
   return (
-    <div className="min-w-0 space-y-3">
-      <label className="inline-flex items-center gap-2 text-sm font-medium">
-        <input
-          type="checkbox"
-          className="h-4 w-4 focus-visible:outline-2 focus-visible:outline-offset-2"
-          checked={manualReviewOnly}
-          onChange={event => setManualReviewOnly(event.target.checked)}
-        />
-        Manual review only ({reviewApplicants.length})
-      </label>
-
+    <section className="staff-panel staff-list" aria-label="Applicants">
+      <header className="staff-panel-heading">
+        <h2>Applicants · {visibleApplicants.length} of {state.data.length}</h2>
+        {rankByMatch && <button type="button" className="staff-link" onClick={retry}>Refresh ranking</button>}
+      </header>
       {visibleApplicants.length === 0 ? (
-        <p role="status">
-          {filterQuery
-            ? 'No applications requiring manual CV review match these filters.'
-            : 'No applications need manual CV review for this vacancy.'}
-        </p>
+        <p role="status">{manualReviewOnly ? 'No matching applications need manual CV review.'
+          : filterQuery ? 'No applications match these filters.' : 'No applications for this vacancy yet.'}</p>
       ) : (
-        <div
-          className={rankByMatch ? 'overflow-x-auto focus-visible:outline-2' : 'overflow-x-auto'}
-          role={rankByMatch ? 'region' : undefined}
-          aria-label={rankByMatch ? 'Applicants table' : undefined}
-          tabIndex={rankByMatch ? 0 : undefined}
-        >
-          <table className={rankByMatch ? 'w-full min-w-[36rem] text-left text-sm' : 'w-full text-left text-sm'}>
-            <caption className="sr-only">
-              {manualReviewOnly
-                ? 'Applications requiring manual CV review'
-                : 'Applications for the selected vacancy'}
-            </caption>
-            <thead className="border-b">
-              <tr>
-                <th scope="col" className="px-2 py-2">Applicant</th>
-                <th scope="col" className="px-2 py-2">Submitted (Sri Lanka time)</th>
-                <th scope="col" className="px-2 py-2">Status</th>
-                {rankByMatch && (
-                  <th scope="col" aria-sort="descending" className="px-2 py-2">CV match score</th>
-                )}
+        <StaffTable label="Applicants table">
+          <thead><tr>
+            <th scope="col">Candidate</th>
+            <th scope="col">Stage</th>
+            <th scope="col" aria-sort={rankByMatch ? 'descending' : undefined}>CV match</th>
+            <th scope="col">Review</th>
+            <th scope="col">Action</th>
+          </tr></thead>
+          <tbody>{visibleApplicants.map(applicant => {
+            const label = ['withdrawn', 'shortlisted', 'rejected'].includes(applicant.status) ? 'View application' : 'Review CV'
+            return (
+              <tr key={applicant.application_id}>
+                <th scope="row">
+                  {applicant.candidate_name}
+                  <small><time dateTime={applicant.submitted_at}>Applied {submissionDate.format(new Date(applicant.submitted_at))}</time></small>
+                </th>
+                <td><StaffBadge value={applicant.status} /></td>
+                <td>{applicant.status === 'withdrawn' ? '—' : <ApplicantMatchScore applicant={applicant} />}</td>
+                <td>{applicant.cv_needs_review ? <StaffBadge value="manual review" />
+                  : applicant.match_status === 'ready' ? <StaffBadge value="Evidence ready" /> : '—'}</td>
+                <td><button type="button" className="staff-link"
+                  ref={button => {
+                    if (button && returnFocusTo.current === applicant.application_id) {
+                      returnFocusTo.current = null
+                      button.focus()
+                    }
+                  }}
+                  onClick={() => selectApplication(applicant)}>
+                  {label}<span className="sr-only">: {applicant.candidate_name}</span>
+                </button></td>
               </tr>
-            </thead>
-            <tbody>
-              {visibleApplicants.map(applicant => (
-                <tr className="border-b align-top" key={applicant.application_id}>
-                  <td className="px-2 py-2 [overflow-wrap:anywhere]">
-                    <button
-                      type="button"
-                      className="cursor-pointer text-left underline underline-offset-2 focus-visible:outline-2"
-                      ref={button => {
-                        if (button && returnFocusTo.current === applicant.application_id) {
-                          returnFocusTo.current = null
-                          button.focus()
-                        }
-                      }}
-                      onClick={() => setSelectedApplicationId(applicant.application_id)}
-                    >
-                      {applicant.candidate_name}
-                    </button>
-                    {applicant.cv_needs_review && (
-                      <span className="mt-1 block text-xs font-medium text-amber-900">
-                        Manual review needed
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-2 py-2">
-                    <time dateTime={applicant.submitted_at}>
-                      {submissionDate.format(new Date(applicant.submitted_at))}
-                    </time>
-                  </td>
-                  <td className="px-2 py-2 capitalize">
-                    {applicant.status.replace(/_/g, ' ')}
-                  </td>
-                  {rankByMatch && (
-                    <td className="px-2 py-2">
-                      <ApplicantMatchScore applicant={applicant} />
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            )
+          })}</tbody>
+        </StaffTable>
       )}
-    </div>
+    </section>
   )
 }
 
-export default function RecruiterApplicants({ accessToken }: { accessToken: string }) {
+export default function RecruiterApplicants({ accessToken, initialVacancyId = '' }: {
+  accessToken: string
+  initialVacancyId?: string
+}) {
   const { state, retry } = useRecruiterData<Vacancy[]>(vacanciesPath, accessToken)
-  const [vacancyId, setVacancyId] = useState('')
-  const [rankingRefresh, setRankingRefresh] = useState(0)
-  const refreshRanking = useCallback(() => {
-    setRankingRefresh(current => current + 1)
-  }, [])
+  const [vacancyId, setVacancyId] = useState(initialVacancyId)
   const selectedVacancy = state.kind === 'ready'
-    ? state.data.find(vacancy => vacancy.id === vacancyId)
+    ? state.data.find(vacancy => vacancy.id === vacancyId) ?? state.data[0]
     : undefined
 
+  if (state.kind === 'ready' && selectedVacancy) {
+    return <ApplicantList vacancyId={selectedVacancy.id} accessToken={accessToken}
+      vacancyControl={<label>Vacancy
+        <select value={selectedVacancy.id} onChange={event => setVacancyId(event.target.value)}>
+          {state.data.map(vacancy => <option key={vacancy.id} value={vacancy.id}>{vacancy.title}</option>)}
+        </select>
+      </label>}
+    />
+  }
+
   return (
-    <section className="min-w-0 space-y-3" aria-labelledby="recruiter-applicants-title">
-      <h2 id="recruiter-applicants-title">Applicants</h2>
-
-      {state.kind === 'loading' && <p role="status">Loading assigned vacancies…</p>}
-      {state.kind === 'error' && <LoadError message={state.message} retry={retry} />}
-      {state.kind === 'ready' && state.data.length === 0 && (
-        <p role="status">No vacancies are assigned to your account yet.</p>
-      )}
-      {state.kind === 'ready' && state.data.length > 0 && (
-        <>
-          <div className="grid max-w-sm gap-1">
-            <label htmlFor="recruiter-vacancy">Vacancy</label>
-            <select
-              id="recruiter-vacancy"
-              className="w-full rounded-md border p-2 focus-visible:outline-2"
-              value={selectedVacancy?.id ?? ''}
-              onChange={event => setVacancyId(event.target.value)}
-            >
-              <option value="">Choose a vacancy</option>
-              {state.data.map(vacancy => (
-                <option key={vacancy.id} value={vacancy.id}>{vacancy.title}</option>
-              ))}
-            </select>
-          </div>
-
-          {selectedVacancy && (
-            <>
-              <VacancyCriteriaDraft
-                key={`criteria-${selectedVacancy.id}`}
-                vacancyId={selectedVacancy.id}
-                accessToken={accessToken}
-                onCriteriaChanged={refreshRanking}
-              />
-              <ApplicantList
-                key={selectedVacancy.id}
-                vacancyId={selectedVacancy.id}
-                accessToken={accessToken}
-                rankingRefresh={rankingRefresh}
-                refreshRanking={refreshRanking}
-              />
-            </>
-          )}
-        </>
-      )}
-    </section>
+    <>
+      <StaffHeading title="Applicants" description="Review CVs and screening evidence. Decisions remain with the hiring team." />
+      <div className="staff-panel staff-state">
+        {state.kind === 'loading' && <p role="status">Loading assigned vacancies…</p>}
+        {state.kind === 'error' && <LoadError message={state.message} retry={retry} />}
+        {state.kind === 'ready' && <p role="status">No vacancies are assigned to your account yet.</p>}
+      </div>
+    </>
   )
 }

@@ -140,10 +140,10 @@ export default function CvProfile({
   const profile = data?.profile
 
   return (
-    <section className="space-y-3 rounded-md border p-4" aria-labelledby="cv-profile-title">
-      <h4 id="cv-profile-title" className="font-semibold">
+    <section className="staff-workflow-card space-y-3" aria-labelledby="cv-profile-title">
+      <h2 id="cv-profile-title" className="font-semibold">
         {data?.recruiter_corrected ? 'Recruiter-corrected CV profile' : 'Extracted CV profile'}
-      </h4>
+      </h2>
 
       {notice && <p role="status">{notice}</p>}
 
@@ -186,24 +186,37 @@ export default function CvProfile({
         />
       )}
 
+      {data?.status === 'parsed' && data.revision && !editing && (
+        <CvMatchScore
+          key={data.revision}
+          path={`${path}/match-score`}
+          accessToken={accessToken}
+          revision={data.revision}
+          onReload={() => startRequest('GET')}
+        />
+      )}
+
       {data?.status === 'parsed' && profile && !editing && (
-        <div className="space-y-3">
-          {categories.map(({ key, label }) => (
-            <div key={key}>
-              <h5 className="font-medium">{label}</h5>
-              {profile[key].length === 0 ? (
-                <p className="text-sm">{data.recruiter_corrected ? 'No details recorded.' : 'No details extracted.'}</p>
-              ) : (
-                <ul className="list-disc space-y-1 pl-5 text-sm">
-                  {profile[key].map((item, index) => (
-                    <li className="[overflow-wrap:anywhere]" key={`${item.page}-${index}`}>
-                      {item.text} <span className="text-slate-600">(p. {item.page})</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
+        <div className="staff-divider space-y-3">
+          <details className="space-y-3">
+            <summary>{data.recruiter_corrected ? 'View recruiter-corrected details' : 'View extracted details'}</summary>
+            {categories.map(({ key, label }) => (
+              <div key={key}>
+                <h3>{label}</h3>
+                {profile[key].length === 0 ? (
+                  <p className="text-sm">{data.recruiter_corrected ? 'No details recorded.' : 'No details extracted.'}</p>
+                ) : (
+                  <ul className="list-disc space-y-1 pl-5 text-sm">
+                    {profile[key].map((item, index) => (
+                      <li className="[overflow-wrap:anywhere]" key={`${item.page}-${index}`}>
+                        {item.text} <span className="text-slate-600">(p. {item.page})</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </details>
           {data.revision && (
             <button
               type="button"
@@ -215,19 +228,10 @@ export default function CvProfile({
                 setEditing(true)
               }}
             >
-              Edit CV details
+              Review extracted CV
             </button>
           )}
         </div>
-      )}
-      {data?.status === 'parsed' && data.revision && !editing && (
-        <CvMatchScore
-          key={data.revision}
-          path={`${path}/match-score`}
-          accessToken={accessToken}
-          revision={data.revision}
-          onReload={() => startRequest('GET')}
-        />
       )}
     </section>
   )

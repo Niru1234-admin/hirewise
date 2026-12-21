@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button } from './base/buttons/button'
 
 type SubmittedCvProps = {
   path: string
@@ -65,7 +64,7 @@ export default function SubmittedCv({ path, accessToken }: SubmittedCvProps) {
   }
 
   return (
-    <section className="space-y-3 border-t pt-4" aria-label="Submitted CV">
+    <section className="space-y-3" aria-label="Submitted CV">
       {pdfUrl ? (
         <>
           <iframe
@@ -78,9 +77,9 @@ export default function SubmittedCv({ path, accessToken }: SubmittedCvProps) {
           </a>
         </>
       ) : (
-        <Button className="staff-auth__primary" onPress={openCv} isDisabled={loading}>
-          {loading ? 'Loading CV…' : 'View submitted CV'}
-        </Button>
+        <button type="button" className="staff-button" onClick={() => void openCv()} disabled={loading}>
+          {loading ? 'Loading CV…' : 'Open submitted PDF'}
+        </button>
       )}
       {error && <p role="alert">{error}</p>}
     </section>

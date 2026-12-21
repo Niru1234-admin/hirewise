@@ -163,7 +163,7 @@ export default function VacancyCriteriaApproval({
           {data.status !== 'approved' && typeof draft?.revision === 'number' && (
             <button
               type="button"
-              className={buttonClass + ' bg-slate-900 text-white'}
+              className={buttonClass + ' staff-button--primary'}
               onClick={() => start('POST')}
             >
               Approve criteria

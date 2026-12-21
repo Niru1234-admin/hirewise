@@ -155,13 +155,13 @@ export default function CvProfileEditor({
   return (
     <form className="space-y-3" aria-labelledby={headingId} onSubmit={save}>
       <h5 id={headingId} ref={heading} tabIndex={-1} className="font-medium">Edit CV details</h5>
-      <p className="text-sm">Use View submitted CV above to check the detail and page number for each item.</p>
+      <p className="text-sm">Open the submitted PDF to check the detail and page number for each item.</p>
 
       {sections.map(({ key, title, itemName, limit }) => (
         <fieldset key={key} disabled={busy} className="min-w-0 space-y-3 rounded-md border px-3 pb-3">
           <legend className="px-1 font-medium">{title}</legend>
           {draft[key].map((item, index) => (
-            <div key={item.id} className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_auto]">
+            <div key={item.id} className="grid items-end gap-2 staff-profile-editor">
               <label className="text-sm">
                 Detail
                 <input
@@ -211,10 +211,10 @@ export default function CvProfileEditor({
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
-          className="rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50"
+          className="staff-button staff-button--primary"
           disabled={busy || state.kind === 'conflict'}
         >
-          {saving ? 'Saving…' : 'Save CV details'}
+          {saving ? 'Saving…' : 'Save corrections'}
         </button>
         <button
           type="button"

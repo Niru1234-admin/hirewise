@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
+import { StaffTable } from './StaffPortalLayout'
+
 export type MatchEvidenceVersion = {
   cv_revision: string
   criteria_version_id: string
@@ -142,9 +144,9 @@ export default function CVMatchEvidence({
 
   return (
     <section className="space-y-2 border-t pt-3" aria-labelledby={titleId}>
-      <h5 id={titleId} ref={heading} tabIndex={-1} className="font-semibold">
+      <h4 id={titleId} ref={heading} tabIndex={-1} className="font-semibold">
         Skill evidence
-      </h5>
+      </h4>
       {view.kind === 'loading' && <p role="status">Loading skill evidence…</p>}
       {view.kind === 'error' && (
         <div className="space-y-2">
@@ -174,74 +176,79 @@ export default function CVMatchEvidence({
       {notice && <p role="status">{notice}</p>}
       {saveError && <p role="alert">{saveError}</p>}
       {view.kind === 'ready' && (
-        <ul className="space-y-2">
-          {view.evidence.map(row => (
-            <li key={row.criterion} className="space-y-2 rounded-md border p-3 text-sm">
-              <p className="[overflow-wrap:anywhere]">
-                <strong>{row.criterion}</strong>{' '}
-                ({row.priority === 'must_have' ? 'Must-have' : 'Nice-to-have'})
-              </p>
-              <p>
-                {statusLabels[row.status]} · {row.matched_weight} of {row.weight} weighted points
-              </p>
-
-              {row.references.length > 0 && (
-                <ul className="list-disc space-y-1 pl-5">
-                  {row.references.map(reference => (
-                    <li className="[overflow-wrap:anywhere]" key={`${reference.page}:${reference.text}`}>
-                      {reference.text} (PDF page {reference.page})
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {row.pages.some(page => !row.references.some(reference => reference.page === page)) && (
-                <p>See the submitted CV ({row.pages.map(page => `PDF page ${page}`).join(', ')}).</p>
-              )}
-              {row.status === 'missing_evidence' && (
-                <details>
-                  <summary className="cursor-pointer focus-visible:outline-2">
-                    Record a confirmed gap
-                  </summary>
-                  <p className="mt-2">
-                    Record a gap after direct candidate confirmation or a skills assessment.
-                  </p>
-                  <form className="mt-2 space-y-2" onSubmit={event => confirmReview(event, row)}>
-                    <label className="block">
-                      Confirmation source
-                      <select
-                        name="basis"
-                        defaultValue=""
-                        required
-                        disabled={saving}
-                        className="mt-1 block max-w-full rounded-md border px-2 py-1"
-                      >
-                        <option value="" disabled>Select a source</option>
-                        <option value="candidate_confirmation">Candidate confirmation</option>
-                        <option value="skills_assessment">Skills assessment</option>
-                      </select>
-                    </label>
-                    <button type="submit" className={buttonClass} disabled={saving}>
-                      Confirm skill gap
+        <StaffTable label="Skill evidence">
+          <thead><tr><th scope="col">Skill</th><th scope="col">Result</th>
+            <th scope="col">Points</th><th scope="col">Evidence</th><th scope="col">Review</th></tr></thead>
+          <tbody>{view.evidence.map(row => (
+            <tr key={row.criterion}>
+              <th scope="row">
+                {row.criterion}<small>{row.priority === 'must_have' ? 'Required' : 'Preferred'}</small>
+              </th>
+              <td><span className="staff-badge" data-tone={row.status === 'supported' ? 'positive' : 'warning'}>{statusLabels[row.status]}</span></td>
+              <td>{row.matched_weight}/{row.weight}</td>
+              <td>
+                {row.references.length > 0 && (
+                  <ul className="list-disc space-y-1 pl-5">
+                    {row.references.map(reference => (
+                      <li className="[overflow-wrap:anywhere]" key={`${reference.page}:${reference.text}`}>
+                        {reference.text} (PDF page {reference.page})
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {row.pages.some(page => !row.references.some(reference => reference.page === page)) && (
+                  <p>See the submitted CV ({row.pages.map(page => `PDF page ${page}`).join(', ')}).</p>
+                )}
+                {row.references.length === 0 && row.pages.length === 0 && <span>—</span>}
+              </td>
+              <td>
+                {row.status === 'missing_evidence' && (
+                  <details>
+                    <summary className="cursor-pointer focus-visible:outline-2">
+                      Confirm gap
+                    </summary>
+                    <p className="mt-2">
+                      Record a gap after direct candidate confirmation or a skills assessment.
+                    </p>
+                    <form className="mt-2 space-y-2" onSubmit={event => confirmReview(event, row)}>
+                      <label className="block">
+                        Confirmation source
+                        <select
+                          name="basis"
+                          defaultValue=""
+                          required
+                          disabled={saving}
+                          className="mt-1 block max-w-full rounded-md border px-2 py-1"
+                        >
+                          <option value="" disabled>Select a source</option>
+                          <option value="candidate_confirmation">Candidate confirmation</option>
+                          <option value="skills_assessment">Skills assessment</option>
+                        </select>
+                      </label>
+                      <button type="submit" className={buttonClass} disabled={saving}>
+                        Confirm skill gap
+                      </button>
+                    </form>
+                  </details>
+                )}
+                {row.gap_review && (
+                  <>
+                    <p>Confirmation source — {basisLabels[row.gap_review.basis]}</p>
+                    <button
+                      type="button"
+                      className={buttonClass}
+                      disabled={saving}
+                      onClick={() => saveReview(row, null)}
+                    >
+                      Clear confirmation
                     </button>
-                  </form>
-                </details>
-              )}
-              {row.gap_review && (
-                <>
-                  <p>Confirmation source — {basisLabels[row.gap_review.basis]}</p>
-                  <button
-                    type="button"
-                    className={buttonClass}
-                    disabled={saving}
-                    onClick={() => saveReview(row, null)}
-                  >
-                    Clear confirmation
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+                  </>
+                )}
+                {row.status === 'supported' && <span>—</span>}
+              </td>
+            </tr>
+          ))}</tbody>
+        </StaffTable>
       )}
     </section>
   )

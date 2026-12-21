@@ -83,10 +83,10 @@ export default function CvMatchScore({
   }
 
   return (
-    <section className="space-y-2 rounded-md border p-4" aria-labelledby="cv-match-title">
-      <h4 id="cv-match-title" ref={heading} tabIndex={-1} className="font-semibold">
+    <section className="space-y-2" aria-labelledby="cv-match-title">
+      <h3 id="cv-match-title" ref={heading} tabIndex={-1} className="font-semibold">
         CV match score
-      </h4>
+      </h3>
 
       {state.kind === 'pending' && (
         <p role="status">
@@ -115,12 +115,12 @@ export default function CvMatchScore({
       {state.kind === 'loaded' && (
         state.result.status === 'ready' ? (
           <>
-            <p role="status">
+            <p className="staff-score" role="status">
               <strong>{state.result.score}%</strong> documented skill coverage
             </p>
             <p className="text-sm">
               {state.result.matched_weight} of {state.result.total_weight} weighted points supported.
-              {' '}Review the CV for skills with missing evidence.
+              {' '}Missing evidence does not establish that a candidate lacks a skill.
             </p>
             <p className="text-sm">Approved criteria version {state.result.criteria_version}</p>
             {state.result.cv_revision === revision && (
@@ -141,7 +141,7 @@ export default function CvMatchScore({
         ) : state.result.status === 'not_scored' ? (
           <button
             type="button"
-            className={buttonClass}
+            className={buttonClass + ' staff-button--primary'}
             onClick={() => startRequest('POST')}
           >
             Calculate match score
