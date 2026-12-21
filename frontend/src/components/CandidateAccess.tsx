@@ -7,8 +7,13 @@ import { supabase } from '../supabase'
 import VacancyDetail from './VacancyDetail'
 import VacancyList from './VacancyList'
 import MyApplications from './MyApplications'
+import type { CandidateName } from './ApplicationForm'
 import './candidate-auth.css'
 import './candidate-dashboard.css'
+
+function profileName(value: unknown): string {
+  return typeof value === 'string' ? value.trim().slice(0, 100) : ''
+}
 
 function CandidateDashboard({
   session,
@@ -21,6 +26,11 @@ function CandidateDashboard({
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const accessToken = session.access_token
+  const candidateName: CandidateName = {
+    firstName: profileName(session.user.user_metadata.first_name),
+    lastName: profileName(session.user.user_metadata.last_name),
+  }
+  const displayName = [candidateName.firstName, candidateName.lastName].filter(Boolean).join(' ')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -102,7 +112,7 @@ function CandidateDashboard({
           </nav>
 
           <div className="candidate-dashboard__account">
-            {email && <p>{email}</p>}
+            {email && <p>{displayName || email}</p>}
             <Button
               color="tertiary"
               className="candidate-dashboard__action candidate-dashboard__sign-out"
@@ -169,6 +179,7 @@ function CandidateDashboard({
           key={vacancyId}
           id={vacancyId}
           accessToken={accessToken}
+          candidateName={candidateName}
         />
       )}
     </>
@@ -226,7 +237,14 @@ export default function CandidateAccess({
     const form = new FormData(event.currentTarget)
     const email = String(form.get('email') ?? '').trim()
     const password = String(form.get('password') ?? '')
+    const firstName = String(form.get('first_name') ?? '').trim()
+    const lastName = String(form.get('last_name') ?? '').trim()
     setMessage('')
+
+    if (registering && (!firstName || !lastName || firstName.length > 100 || lastName.length > 100)) {
+      setMessage('Enter your first and last name using up to 100 characters each.')
+      return
+    }
 
     const nextEmailError = validateEmail(email, emailInput.current?.validity.typeMismatch ?? false)
     const nextPasswordError = validatePassword(password)
@@ -246,7 +264,10 @@ export default function CandidateAccess({
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/candidate` },
+          options: {
+            data: { first_name: firstName, last_name: lastName },
+            emailRedirectTo: `${window.location.origin}/candidate`,
+          },
         })
         if (error) throw error
 
@@ -297,6 +318,14 @@ export default function CandidateAccess({
           {!registering && <p className="candidate-auth__intro">Use the email address you registered with.</p>}
 
           <form className="candidate-auth__form" noValidate onSubmit={handleSubmit}>
+            {registering && (
+              <>
+                <Input label="First name" name="first_name" autoComplete="given-name"
+                  maxLength={100} size="lg" isRequired hideRequiredIndicator />
+                <Input label="Last name" name="last_name" autoComplete="family-name"
+                  maxLength={100} size="lg" isRequired hideRequiredIndicator />
+              </>
+            )}
             <Input
               ref={emailInput}
               label="Email address"

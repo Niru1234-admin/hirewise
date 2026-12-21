@@ -1,10 +1,13 @@
 import { useRef, useState, type SubmitEvent } from 'react'
 import CvUpload from './CvUpload'
 
+export type CandidateName = { firstName: string; lastName: string }
+
 type ApplicationFormProps = {
   vacancyId: string
   vacancyTitle: string
   accessToken: string
+  candidateName: CandidateName
   onVacancyUnavailable?: () => void
 }
 
@@ -121,6 +124,7 @@ export default function ApplicationForm({
   vacancyId,
   vacancyTitle,
   accessToken,
+  candidateName,
   onVacancyUnavailable,
 }: ApplicationFormProps) {
   const [uploadId, setUploadId] = useState<string | null>(null)
@@ -274,12 +278,12 @@ export default function ApplicationForm({
 
           <label>
             First name
-            <input name="first_name" autoComplete="given-name" maxLength={100} required />
+            <input name="first_name" autoComplete="given-name" defaultValue={candidateName.firstName} maxLength={100} required />
           </label>
 
           <label>
             Last name
-            <input name="last_name" autoComplete="family-name" maxLength={100} required />
+            <input name="last_name" autoComplete="family-name" defaultValue={candidateName.lastName} maxLength={100} required />
           </label>
 
           <label>
