@@ -9,9 +9,9 @@ type SaveState =
   | { kind: 'error' | 'conflict'; message: string }
 
 const sections = [
-  { key: 'skills', title: 'Skills', itemName: 'skill', limit: 16 },
-  { key: 'qualifications', title: 'Qualifications', itemName: 'qualification', limit: 10 },
-  { key: 'experience', title: 'Work experience', itemName: 'work experience item', limit: 10 },
+  { key: 'skills', title: 'Skills', itemName: 'skill', limit: 128 },
+  { key: 'qualifications', title: 'Qualifications', itemName: 'qualification', limit: 60 },
+  { key: 'experience', title: 'Work experience and projects', itemName: 'experience or project item', limit: 100 },
 ] as const
 
 const inputClass = 'block w-full min-w-0 rounded-md border p-2 focus-visible:outline-2'
@@ -95,8 +95,8 @@ export default function CvProfileEditor({
       experience: draft.experience.map(savedItem),
     }
     const items = [...revised.skills, ...revised.qualifications, ...revised.experience]
-    if (items.some(item => !item.text || !Number.isInteger(item.page) || item.page < 1 || item.page > 10)) {
-      setState({ kind: 'error', message: 'Enter a detail and a whole PDF page number from 1 to 10 for each item.' })
+    if (items.some(item => !item.text || !Number.isInteger(item.page) || item.page < 1 || item.page > 20)) {
+      setState({ kind: 'error', message: 'Enter a detail and a whole PDF page number from 1 to 20 for each item.' })
       return
     }
 
@@ -178,7 +178,7 @@ export default function CvProfileEditor({
                 <input
                   type="number"
                   min={1}
-                  max={10}
+                  max={20}
                   step={1}
                   required
                   className={inputClass}
