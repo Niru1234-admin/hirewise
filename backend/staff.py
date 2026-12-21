@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from account import Account, get_my_account
-from applicant_filters import ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, read_applicant_filters
+from applicant_filters import (
+    ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, CV_NEEDS_REVIEW, read_applicant_filters,
+)
 from cv_uploads import db_connection, read_candidate_cv_pdf
 
 router = APIRouter()
@@ -112,7 +114,7 @@ def list_vacancy_applicants(
                        application.first_name || ' ' || application.last_name,
                        application.submitted_at,
                        application.status,
-                       coalesce(profile.status = 'needs_review', false)
+                       {CV_NEEDS_REVIEW}
                        {skill_column}
                 from hirewise.recruiter_vacancy_assignments as assignment
                 left join hirewise.applications as application

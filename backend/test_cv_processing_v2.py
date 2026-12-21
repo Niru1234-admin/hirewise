@@ -17,13 +17,19 @@ from cv_documents import (
     CvNeedsReview, CvProcessingUnavailable, MAX_PAGES,
     read_cv_pages, read_cv_page_count,
 )
+from cv_match_evidence import evidence_rows
+from cv_match_scoring import score_cv_skills, supported_criteria
 from cv_profiles import (
     CATEGORY_LIMITS, CHUNK_CHARS, ExtractedCv, extract_cv, split_cv_pages,
 )
+from skill_matching import explicit_skill_labels
 from test_cv_profiles import (
     CvProfileRouteTests, PROFILE, PARSED, UPLOAD, REVISION,
     RECRUITER, VACANCY, APPLICATION, URL,
 )
+
+
+from vacancy_criteria import SavedSkill
 
 
 def text_pdf(page_lines: list[list[str]]) -> bytes:
@@ -153,7 +159,7 @@ class ChunkedExtractionTests(unittest.TestCase):
         self.assertTrue(all(chunk["page"] == 1 for chunk in chunks[:-1]))
 
     def test_all_chunks_processed_and_overlap_deduplicated(self):
-        pages = ["Python Docker\n" * 500, "Kotlin Android"]
+        pages = ["Skills: Python, Docker\n" * 500, "Skills: Kotlin, Android"]
         calls = []
 
         def fake_model(*args, **kwargs):
@@ -179,7 +185,7 @@ class ChunkedExtractionTests(unittest.TestCase):
                          [("Python", 1), ("Docker", 1), ("Kotlin", 2)])
 
     def test_source_page_is_assigned_by_server_after_evidence_verification(self):
-        pages = ["Python SQL Docker", "SQL Docker Kotlin"]
+        pages = ["Skills: Python, SQL, Docker", "Skills: SQL, Docker, Kotlin"]
         with patch("cv_profiles.read_cv_pages", return_value=pages), patch(
             "cv_profiles.httpx.post", side_effect=[
                 reply(["SQL", "Docker"]), reply([]), reply([]),
@@ -261,6 +267,123 @@ class ChunkedExtractionTests(unittest.TestCase):
         self.assertEqual(profile.qualifications, [])
         self.assertEqual([item.text for item in profile.experience], ["REST API development"])
 
+    def test_alternative_headings_verify_complete_bullet_labels(self):
+        for heading in (
+            "Technical Skills", "Technical Competencies", "Tools and Technologies",
+            "Core Competencies", "Technologies and Frameworks", "Professional Skills",
+            "Technical Expertise",
+        ):
+            with self.subTest(heading=heading):
+                pdf = text_pdf([[heading, "- Figma", "1. Kubernetes", "Projects: Used Docker."]])
+                with patch("cv_profiles.httpx.post", side_effect=[
+                    reply(["Figma", "Kubernetes"]), reply([]), reply(["Used Docker."]),
+                ]):
+                    profile = extract_cv(pdf)
+                self.assertTrue(profile._skills_verified)
+                self.assertEqual([item.text for item in profile.skills], ["Figma", "Kubernetes"])
+
+    def test_unclear_layouts_and_project_only_profiles_are_reviewable(self):
+        for page, quote in (
+            (["Work Experience: Maintained Kubernetes."], "Maintained Kubernetes."),
+            (["Projects: Maintained Kubernetes."], "Maintained Kubernetes."),
+            (["Skills", "Skill | Level", "Kubernetes | Advanced", "Projects: Maintained Kubernetes."],
+             "Maintained Kubernetes."),
+            (["Technical Skills    Work Experience", "Kubernetes    Maintained services."],
+             "Maintained services."),
+        ):
+            with self.subTest(page=page):
+                source = "\n".join(page)
+                with (
+                    patch("cv_profiles.read_cv_pages", return_value=[source]),
+                    patch("cv_profiles.httpx.post", side_effect=[
+                        reply(["Kubernetes"]), reply([]), reply([quote]),
+                    ]),
+                ):
+                    profile = extract_cv(b"synthetic")
+                self.assertEqual(profile.skills, [])
+                self.assertFalse(profile._skills_verified)
+                self.assertEqual(profile.experience[0].text, quote)
+
+    def test_omitted_skill_requires_review_without_erasing_verified_candidate(self):
+        pdf = text_pdf([["Skills: Python, SQL"]])
+        with patch("cv_profiles.httpx.post", side_effect=[reply(["Python"]), reply([]), reply([])]):
+            profile = extract_cv(pdf)
+        self.assertEqual([item.text for item in profile.skills], ["Python"])
+        self.assertFalse(profile._skills_verified)
+
+    def test_conflicting_statement_on_second_page_blocks_a_skill(self):
+        pdf = text_pdf([["Skills: JS, Python"], ["Work Experience", "No experience with JavaScript."]])
+        with patch("cv_profiles.httpx.post", side_effect=[
+            reply(["JS", "Python"]), reply([]), reply([]),
+            reply([]), reply([]), reply(["No experience with JavaScript."]),
+        ]):
+            profile = extract_cv(pdf)
+        self.assertEqual([item.text for item in profile.skills], ["Python"])
+        self.assertFalse(profile._skills_verified)
+
+    def test_unicode_bullets_and_table_boundaries(self):
+        direct = explicit_skill_labels("Technical Expertise\n• Python\n▪ Postgres\nSkill | Level\nSQL | none")
+        self.assertEqual(direct, {"python", "postgres"})
+
+    def test_pdf_context_and_uncertainty_cannot_become_scored_labels(self):
+        pdf = text_pdf([
+            ["Technical Skills", "JS, TypeScript", "No experience with SQL, Kubernetes",
+             "Projects", "Built a lab using K8s and JS."],
+            ["Skills: PostgreSQL, C++", "Work Experience: Observed a React Native migration.",
+             "Currently learning Java."],
+        ])
+        with patch("cv_profiles.httpx.post", side_effect=[
+            reply(["JS", "TypeScript", "SQL", "Kubernetes", "K8s"]), reply([]),
+            reply(["Built a lab using K8s and JS."]),
+            reply(["PostgreSQL", "C", "C++", "React", "Java"]), reply([]),
+            reply(["Observed a React Native migration.", "Currently learning Java."]),
+        ]):
+            profile = extract_cv(pdf)
+
+        criteria = supported_criteria([
+            SavedSkill(name=name, priority="must_have", source_excerpt="")
+            for name in ("JavaScript", "Kubernetes", "SQL", "React", "Java", "C", "C++")
+        ])
+        result = score_cv_skills(profile.skills, criteria)
+        rows = {row["criterion"]: row for row in evidence_rows(result, profile.model_dump(), {})}
+        self.assertFalse(profile._skills_verified)
+        self.assertEqual(result["matched_weight"], 4)
+        self.assertEqual(result["total_weight"], 14)
+        self.assertEqual(rows["C++"]["references"], [{"text": "C++", "page": 2}])
+        self.assertEqual(rows["Kubernetes"]["context_references"], [
+            {"text": "Built a lab using K8s and JS.", "page": 1},
+        ])
+        self.assertEqual(rows["JavaScript"]["context_references"], rows["Kubernetes"]["context_references"])
+        self.assertEqual(rows["React"]["context_references"], [])
+
+    def test_synthetic_pdfs_and_approved_criteria_for_six_roles(self):
+        fixtures = (
+            ("Software Engineer", "JS", "JavaScript", "TypeScript"),
+            ("UI/UX Designer", "Figma", "Figma", "User research"),
+            ("Quality Assurance Engineer", "Playwright", "Playwright", "Manual testing"),
+            ("Data Scientist", "Microsoft Power BI", "Power BI", "Python"),
+            ("DevOps Engineer", "K8s", "Kubernetes", "Amazon Web Services"),
+            ("Project Manager", "Stakeholder management", "Stakeholder management", "Risk management"),
+        )
+        for role, recorded, must_have, nice_to_have in fixtures:
+            with self.subTest(role=role):
+                pdf = text_pdf([[f"Skills: {recorded}", f"Projects: Observed a demo covering {nice_to_have}."]])
+                context = f"Observed a demo covering {nice_to_have}."
+                with patch("cv_profiles.httpx.post", side_effect=[
+                    reply([recorded, nice_to_have]), reply([]), reply([context]),
+                ]):
+                    profile = extract_cv(pdf)
+                criteria = supported_criteria([
+                    SavedSkill(name=must_have, priority="must_have", source_excerpt=""),
+                    SavedSkill(name=nice_to_have, priority="nice_to_have", source_excerpt=""),
+                ])
+                result = score_cv_skills(profile.skills, criteria)
+                self.assertEqual((result["score"], result["matched_weight"], result["total_weight"]), (67, 2, 3))
+                rows = evidence_rows(result, profile.model_dump(), {})
+                self.assertEqual(rows[0]["references"], [{"text": recorded, "page": 1}])
+                self.assertEqual(rows[1]["status"], "missing_evidence")
+                self.assertEqual(rows[1]["context_references"], [{"text": context, "page": 1}])
+
     def test_later_chunk_failure_does_not_return_partial_result(self):
         with patch("cv_profiles.read_cv_pages", return_value=["Python", "Docker"]), patch(
             "cv_profiles.httpx.post", side_effect=[
@@ -323,7 +446,7 @@ class RetryTests(unittest.TestCase):
     setUp = CvProfileRouteTests.setUp
 
     FAILED = (UPLOAD, "fictional/submitted.pdf", "needs_review", None,
-              "limits_exceeded", REVISION, False)
+              "limits_exceeded", REVISION, False, False)
 
     def test_ordinary_post_does_not_retry_failed_profile(self):
         self.rows.return_value = self.FAILED

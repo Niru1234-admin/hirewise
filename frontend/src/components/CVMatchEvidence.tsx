@@ -18,12 +18,14 @@ type EvidenceRow = {
   matched_weight: number
   pages: number[]
   references: { page: number; text: string }[]
+  context_references?: { page: number; text: string }[]
+  more_context_references?: boolean
   gap_review: { basis: GapBasis; confirmed_at: string } | null
 }
 
 type EvidenceResult =
   | (MatchEvidenceVersion & { status: 'ready'; evidence: EvidenceRow[] })
-  | { status: 'not_scored' | 'profile_unavailable' | 'no_approved_criteria' | 'unsupported_criteria' }
+  | { status: 'not_scored' | 'profile_unavailable' | 'skills_review_required' | 'no_approved_criteria' | 'unsupported_criteria' }
 
 type ReviewChange = {
   criterion: string
@@ -36,7 +38,7 @@ type ViewState =
   | { kind: 'ready'; evidence: EvidenceRow[] }
 
 const statusLabels: Record<EvidenceStatus, string> = {
-  supported: 'CV evidence found',
+  supported: 'Recorded skill evidence found',
   missing_evidence: 'Missing CV evidence',
   confirmed_gap: 'Confirmed skill gap',
 }
@@ -196,6 +198,23 @@ export default function CVMatchEvidence({
               )}
               {row.pages.some(page => !row.references.some(reference => reference.page === page)) && (
                 <p>See the submitted CV ({row.pages.map(page => `PDF page ${page}`).join(', ')}).</p>
+              )}
+              {(row.context_references?.length ?? 0) > 0 && (
+                <div className="space-y-1 rounded-md border p-2">
+                  <p className="font-medium">Work or project mentions for recruiter review</p>
+                  <p>
+                    This context earns zero points. Verify mentions in the PDF before correcting
+                    the extracted skills and recalculating coverage.
+                  </p>
+                  <ul className="list-disc space-y-1 pl-5">
+                    {row.context_references?.map(reference => (
+                      <li className="[overflow-wrap:anywhere]" key={`${reference.page}:${reference.text}`}>
+                        {reference.text} (PDF page {reference.page})
+                      </li>
+                    ))}
+                  </ul>
+                  {row.more_context_references && <p>See the original CV for additional mentions.</p>}
+                </div>
               )}
               {row.status === 'missing_evidence' && (
                 <details>

@@ -20,7 +20,7 @@ const errors: Partial<Record<number, string>> = {
   401: 'Your session expired. Sign in again.',
   403: 'This account does not have recruiter access.',
   404: 'This vacancy is unavailable to your account.',
-  422: 'The approval request was invalid. Reload the draft before trying again.',
+  422: 'Check that the draft has distinct job-related skills, without duplicate aliases or personal attributes.',
   503: 'Criteria approval is temporarily unavailable.',
 }
 const approvalDate = new Intl.DateTimeFormat('en-GB', {

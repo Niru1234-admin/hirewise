@@ -31,6 +31,7 @@ export default function CvProfileEditor({
   accessToken,
   profile,
   revision,
+  reviewRequired,
   onSave,
   onCancel,
   onReload,
@@ -39,6 +40,7 @@ export default function CvProfileEditor({
   accessToken: string
   profile: ExtractedCv
   revision: string
+  reviewRequired: boolean
   onSave: (data: ProfileResponse) => void
   onCancel: () => void
   onReload: (onError: (message: string) => void) => void
@@ -111,7 +113,11 @@ export default function CvProfileEditor({
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ expected_revision: expectedRevision, profile: revised }),
+        body: JSON.stringify({
+          expected_revision: expectedRevision,
+          profile: revised,
+          skills_reviewed: new FormData(event.currentTarget).get('skills_reviewed') === 'on',
+        }),
         cache: 'no-store',
         signal: controller.signal,
       })
@@ -156,6 +162,9 @@ export default function CvProfileEditor({
     <form className="space-y-3" aria-labelledby={headingId} onSubmit={save}>
       <h5 id={headingId} ref={heading} tabIndex={-1} className="font-medium">Edit CV details</h5>
       <p className="text-sm">Use View submitted CV above to check the detail and page number for each item.</p>
+      {reviewRequired && (
+        <p className="text-sm">Record skills supported by the PDF. Keep uncertain skills and contextual mentions in the profile for review without adding them to Skills.</p>
+      )}
 
       {sections.map(({ key, title, itemName, limit }) => (
         <fieldset key={key} disabled={busy} className="min-w-0 space-y-3 rounded-md border px-3 pb-3">
@@ -207,6 +216,12 @@ export default function CvProfileEditor({
         </fieldset>
       ))}
 
+      {reviewRequired && (
+        <label className="flex items-start gap-2 text-sm">
+          <input name="skills_reviewed" type="checkbox" required disabled={busy} />
+          I checked the PDF and confirmed the recorded skills and their page references.
+        </label>
+      )}
       {(state.kind === 'error' || state.kind === 'conflict') && <p role="alert">{state.message}</p>}
       <div className="flex flex-wrap gap-2">
         <button

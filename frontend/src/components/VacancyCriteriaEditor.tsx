@@ -26,7 +26,7 @@ const saveErrors: Partial<Record<number, string>> = {
   401: 'Your session expired. Sign in again.',
   403: 'This account does not have recruiter access.',
   404: 'This vacancy is unavailable to your account.',
-  422: 'Enter 1 to 16 distinct skill names of up to 80 characters, each with a priority.',
+  422: 'Use 1 to 16 distinct job-related skill names, without duplicate aliases or personal attributes.',
 }
 const defaultSaveError = 'Could not save the draft. Try again.'
 
@@ -152,6 +152,9 @@ export default function VacancyCriteriaEditor({
   return (
     <form aria-labelledby={headingId} onSubmit={save} className="space-y-3">
       <h4 id={headingId} ref={heading} tabIndex={-1} className="font-medium">Edit draft</h4>
+      <p className="text-sm">
+        Enter one job-related skill per row. Equivalent names such as Kubernetes and K8s count as one skill.
+      </p>
       <fieldset disabled={saving} className="min-w-0 space-y-3">
         <legend className="sr-only">Screening skills</legend>
         {rows.map((row, index) => (
