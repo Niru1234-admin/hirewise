@@ -199,6 +199,28 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
 
   const description = `Sign in to your ${config.role === 'recruiter' ? 'recruiter / HR' : config.title.toLowerCase()} account.`
 
+  // Keep in-progress recruiter edits mounted while a refreshed token is checked for the same account.
+  const verifiedRecruiter = workspace && config.role === 'recruiter' && !signingOut && auth &&
+    verification?.result.kind === 'allowed' && verification.auth.session.user.id === auth.session.user.id
+    ? verification.auth.session
+    : null
+  if (verifiedRecruiter) {
+    const rechecking = result === null
+    return (
+      <>
+        <div hidden={rechecking}>
+          <RecruiterVacancyWorkspace key={verifiedRecruiter.user.id} user={verifiedRecruiter.user}
+            accessToken={verifiedRecruiter.access_token} onLogout={signOut} message={message} />
+        </div>
+        {rechecking && (
+          <StaffShell title="Welcome" description={description}>
+            <p className="candidate-auth__intro" role="status">Checking staff access…</p>
+          </StaffShell>
+        )}
+      </>
+    )
+  }
+
   if (auth === undefined || signingOut || (auth && !result) || (workspace && !auth)
     || (!workspace && result?.kind === 'allowed')) {
     return (
@@ -218,7 +240,6 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
         onLogout: signOut,
         message,
       }
-      if (config.role === 'recruiter') return <RecruiterVacancyWorkspace key={props.user.id} {...props} />
       if (config.role === 'admin') return <StaffAccountManagement key={props.user.id} {...props} />
 
       const title = config.role === 'hiring_manager' ? 'Hiring Manager' : config.title
