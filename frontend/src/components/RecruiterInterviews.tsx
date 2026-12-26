@@ -7,6 +7,7 @@ type RecruiterInterview = Interview & {
   version: number
   plan_version: number
   notification_status: 'pending' | 'sent' | 'failed' | null
+  failed_notification_kinds: ('invite' | 'reschedule' | 'cancel')[]
 }
 
 type Workspace = {
@@ -19,6 +20,7 @@ type Workspace = {
 type Action = { kind: 'schedule' } | { kind: 'invite' | 'reschedule' | 'cancel'; interview: RecruiterInterview }
 
 const notifications = { pending: 'Queued for delivery', sent: 'Accepted by email provider', failed: 'Delivery failed' }
+const noticeNames = { invite: 'invitation', reschedule: 'reschedule notice', cancel: 'cancellation notice' }
 const labels = { schedule: 'Schedule interview', invite: 'Send invitation', reschedule: 'Reschedule', cancel: 'Cancel interview' }
 
 function utcInput(value?: string) {
@@ -184,6 +186,9 @@ export default function RecruiterInterviews({ path, accessToken }: { path: strin
     {!workspace.interviews.length && <p>No interviews booked.</p>}
     {workspace.interviews.map(interview => <InterviewCard key={interview.id} interview={interview}>
       {interview.notification_status && <p>Email status: {notifications[interview.notification_status]}</p>}
+      {interview.failed_notification_kinds.length > 0 && <p>
+        Failed email delivery: {Array.from(new Set(interview.failed_notification_kinds), kind => noticeNames[kind]).join(', ')}
+      </p>}
       {interview.status !== 'cancelled' && Date.parse(interview.starts_at) > clock
         && <div className="staff-inline-actions">
           {workspace.can_schedule && interview.status === 'scheduled' && <button type="button" className="staff-button"

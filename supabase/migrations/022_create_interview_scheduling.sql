@@ -5,10 +5,14 @@ set local statement_timeout = '60s';
 create schema if not exists extensions;
 create extension if not exists btree_gist with schema extensions;
 
-alter table hirewise.applications
-    add constraint applications_interview_identity_unique unique (id, vacancy_id, candidate_id);
 alter table hirewise.vacancy_interview_plan_versions
     add constraint vacancy_interview_plan_identity_unique unique (id, vacancy_id);
+alter table hirewise.applications
+    add column interview_plan_version_id uuid,
+    add constraint applications_interview_plan_fk foreign key (interview_plan_version_id, vacancy_id)
+        references hirewise.vacancy_interview_plan_versions(id, vacancy_id),
+    add constraint applications_interview_identity_unique
+        unique (id, vacancy_id, candidate_id, interview_plan_version_id);
 
 create table hirewise.interviews (
     id uuid primary key default gen_random_uuid(),
@@ -27,10 +31,8 @@ create table hirewise.interviews (
     invited_at timestamptz,
     cancelled_at timestamptz,
     cancellation_reason text check (char_length(btrim(cancellation_reason)) between 1 and 500),
-    foreign key (application_id, vacancy_id, candidate_id)
-        references hirewise.applications(id, vacancy_id, candidate_id),
-    foreign key (plan_version_id, vacancy_id)
-        references hirewise.vacancy_interview_plan_versions(id, vacancy_id),
+    foreign key (application_id, vacancy_id, candidate_id, plan_version_id)
+        references hirewise.applications(id, vacancy_id, candidate_id, interview_plan_version_id),
     foreign key (plan_version_id, round_number)
         references hirewise.vacancy_interview_rounds(plan_version_id, round_number),
     check (ends_at - starts_at between interval '1 minute' and interval '8 hours'),

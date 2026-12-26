@@ -14,6 +14,7 @@ from applicant_filters import (
     ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, CV_NEEDS_REVIEW, read_applicant_filters,
 )
 from cv_uploads import db_connection, read_candidate_cv_pdf
+from interview_lifecycle import cancel_future_interviews
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -311,6 +312,8 @@ def update_vacancy_applicant_stage(
                     reason,
                 ),
             )
+            if change.status == "rejected":
+                cancel_future_interviews(connection, application_id, recruiter.id, "The application was rejected.")
     except (psycopg.Error, KeyError) as error:
         logger.error("Application stage update failed (%s)", type(error).__name__)
         raise HTTPException(503, "Could not save the application stage.") from error

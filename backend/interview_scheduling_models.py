@@ -7,9 +7,8 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 from pydantic import field_validator, model_validator
 
-from interview_rounds import InterviewRound
-
 InterviewStatus = Literal["scheduled", "invited", "cancelled"]
+NoticeKind = Literal["invite", "reschedule", "cancel"]
 MeetingURL = Annotated[str, StringConstraints(min_length=1, max_length=2048)]
 Location = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 
@@ -130,16 +129,9 @@ class RecruiterInterview(InterviewDetails):
     version: int
     plan_version: int
     notification_status: Literal["pending", "sent", "failed"] | None
+    failed_notification_kinds: list[NoticeKind]
 
 
 class InterviewerOption(BaseModel):
     id: UUID
     name: str
-
-
-class InterviewWorkspace(BaseModel):
-    interviews: list[RecruiterInterview]
-    interviewers: list[InterviewerOption]
-    plan_version: int
-    rounds: list[InterviewRound]
-    can_schedule: bool

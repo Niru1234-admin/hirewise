@@ -96,7 +96,10 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
             </div>
             <WithdrawApplicationAction applicationId={application.application_id} vacancyTitle={application.vacancy_title}
               status={status} accessToken={accessToken} pendingWithdrawals={pendingWithdrawals}
-              onWithdrawn={onWithdrawn} onReload={retry} />
+              onWithdrawn={() => {
+                onWithdrawn()
+                invitations.retry()
+              }} onReload={retry} />
           </section>
           <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__submitted-cv">
             <h2>Submitted CV</h2>

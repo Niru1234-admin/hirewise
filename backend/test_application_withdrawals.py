@@ -44,6 +44,7 @@ class ApplicationWithdrawalTests(unittest.TestCase):
         self.db = self.enterContext(
             patch("application_withdrawals.db_connection", return_value=nullcontext(self.connection))
         )
+        self.cancel_interviews = self.enterContext(patch("application_withdrawals.cancel_future_interviews"))
 
     def test_owner_can_withdraw_and_record_one_stage_event(self):
         response = self.client.post(WITHDRAW_URL)
@@ -57,6 +58,7 @@ class ApplicationWithdrawalTests(unittest.TestCase):
             call(RECORD_WITHDRAWAL_SQL, (APPLICATION, OWNER, "submitted", WITHDRAWAL_REASON)),
         ])
         self.transaction.__exit__.assert_called_once_with(None, None, None)
+        self.cancel_interviews.assert_called_once_with(self.connection, APPLICATION, OWNER, "The application was withdrawn.")
 
     def test_screening_and_shortlisted_applications_can_be_withdrawn(self):
         for stage in ("screening", "shortlisted"):
@@ -76,6 +78,7 @@ class ApplicationWithdrawalTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["status"], "withdrawn")
         self.connection.execute.assert_called_once_with(LOCK_APPLICATION_SQL, (APPLICATION, OWNER))
+        self.cancel_interviews.assert_not_called()
 
     def test_identity_comes_from_sign_in_and_another_candidates_record_is_private(self):
         self.api.dependency_overrides[get_my_account] = lambda: SimpleNamespace(id=OTHER_CANDIDATE)

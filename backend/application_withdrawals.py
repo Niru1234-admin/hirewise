@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from account import Account, get_my_account
 from cv_uploads import db_connection
+from interview_lifecycle import cancel_future_interviews
 
 
 router = APIRouter(prefix="/api/me/applications")
@@ -69,6 +70,7 @@ def withdraw_my_application(
                 RECORD_WITHDRAWAL_SQL,
                 (application_id, account.id, current_status, WITHDRAWAL_REASON),
             )
+            cancel_future_interviews(connection, application_id, account.id, "The application was withdrawn.")
     except (psycopg.Error, KeyError) as error:
         logger.warning("Application withdrawal failed (%s)", type(error).__name__)
         raise HTTPException(503, "Could not withdraw the application.", headers=PRIVATE_HEADERS) from error

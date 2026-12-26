@@ -9,13 +9,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from psycopg.rows import dict_row
+from pydantic import BaseModel
 
 from account import Account, get_my_account
 from cv_uploads import db_connection
-from interview_rounds import LATEST_PLAN_SQL, PLAN_ROUNDS_SQL
+from interview_lifecycle import (
+    DETAIL_COLUMNS, DETAIL_FROM, RECRUITER_DETAILS_SQL, cancel_booking, lock_participant_calendars, record_event,
+)
+from interview_rounds import LATEST_PLAN_SQL, PLAN_ROUNDS_SQL, InterviewRound
 from interview_scheduling_models import (
-    AssignedInterview, Booking, CancelInterview, InterviewDetails, InterviewRound,
-    InterviewWorkspace, RecruiterInterview, RescheduleInterview, ScheduleInterview, VersionedChange,
+    AssignedInterview, Booking, CancelInterview, InterviewDetails, InterviewerOption,
+    RecruiterInterview, RescheduleInterview, ScheduleInterview, VersionedChange,
 )
 from staff import require_recruiter
 from vacancy_criteria import PRIVATE_HEADERS, read_assigned_description
@@ -51,11 +55,13 @@ class PrivateInterviewRoute(APIRoute):
 router = APIRouter(route_class=PrivateInterviewRoute, tags=["interviews"])
 
 APPLICATION_SQL = """
-    select a.status, a.candidate_id, u.email
+    select a.status, a.candidate_id, u.email, a.interview_plan_version_id
     from hirewise.applications a
     left join auth.users u on u.id = a.candidate_id
     where a.vacancy_id = %s and a.id = %s
 """
+PINNED_PLAN_SQL = "select id, version from hirewise.vacancy_interview_plan_versions where id = %s"
+PIN_PLAN_SQL = "update hirewise.applications set interview_plan_version_id = %s where id = %s"
 INTERVIEWER_ROSTER_SQL = """
     select directory.user_id as id, coalesce(nullif(btrim(directory.display_name), ''), u.email) as name
     from hirewise.staff_roles role
@@ -65,27 +71,6 @@ INTERVIEWER_ROSTER_SQL = """
 """
 ACTIVE_INTERVIEWER_SQL = INTERVIEWER_ROSTER_SQL + """
     and role.user_id = %s for share of role, directory
-"""
-DETAIL_COLUMNS = """
-    i.id, v.title as vacancy_title, i.round_number, r.title as round_title,
-    r.kind as round_kind, i.starts_at, i.ends_at, i.status,
-    case when i.status <> 'cancelled' then i.meeting_url end as meeting_url,
-    case when i.status <> 'cancelled' then i.location end as location,
-    i.cancellation_reason
-"""
-DETAIL_FROM = """
-    from hirewise.interviews i
-    join hirewise.vacancies v on v.id = i.vacancy_id
-    join hirewise.vacancy_interview_plan_versions p on p.id = i.plan_version_id
-    join hirewise.vacancy_interview_rounds r
-      on r.plan_version_id = i.plan_version_id and r.round_number = i.round_number
-"""
-RECRUITER_DETAILS_SQL = f"""
-    select {DETAIL_COLUMNS}, i.interviewer_id, i.version, p.version as plan_version,
-           (select n.state from hirewise.interview_notification_outbox n
-            where n.interview_id = i.id order by n.version desc limit 1) as notification_status
-    {DETAIL_FROM}
-    where i.application_id = %s
 """
 CANDIDATE_DETAILS_SQL = f"""
     select {DETAIL_COLUMNS}
@@ -124,13 +109,6 @@ INVITE_SQL = """
     set status = 'invited', invited_at = now(), version = version + 1
     where id = %s
 """
-CANCEL_SQL = """
-    update hirewise.interviews
-    set status = 'cancelled', cancelled_at = now(), cancellation_reason = %s, version = version + 1
-    where id = %s
-"""
-
-
 @contextmanager
 def scheduling_transaction():
     try:
@@ -153,7 +131,7 @@ def scheduling_transaction():
 
 def application_context(connection, recruiter_id, vacancy_id, application_id, *, write=False, plan=False):
     read_assigned_description(connection, recruiter_id, vacancy_id, lock_for_approval=plan)
-    query = APPLICATION_SQL + (" for no key update of a" if write else "")
+    query = APPLICATION_SQL + (" for update of a" if write else " for share of a")
     row = connection.execute(query, (vacancy_id, application_id)).fetchone()
     if row is None:
         raise HTTPException(404, "Application not found.")
@@ -161,7 +139,7 @@ def application_context(connection, recruiter_id, vacancy_id, application_id, *,
 
 
 def can_schedule(application):
-    stage, candidate_id, _ = application
+    stage, candidate_id, _, _ = application
     return stage == "shortlisted" and candidate_id is not None
 
 
@@ -193,72 +171,29 @@ def current_interview(connection, application_id, interview_id, expected_version
     return row
 
 
-def lock_participant_calendars(connection, *user_ids: UUID) -> None:
-    # GiST exclusions enforce the invariant. Serializing shared calendars avoids
-    # deadlocks between simultaneous conflicting writes to different vacancies.
-    keys = connection.execute(
-        """select distinct hashtextextended('hirewise.interview:' || user_id::text, 0) as lock_key
-           from unnest(%s::uuid[]) as participants(user_id)
-           order by lock_key""",
-        (list(user_ids),),
-    ).fetchall()
-    for (key,) in keys:
-        connection.execute("select pg_advisory_xact_lock(%s::bigint)", (key,))
-
-
 def booking_values(booking: Booking):
     return booking.interviewer_id, booking.starts_at, booking.ends_at, booking.meeting_url, booking.location
 
 
-def recruiter_interview(connection, application_id, interview_id):
-    with connection.cursor(row_factory=dict_row) as cursor:
-        row = cursor.execute(RECRUITER_DETAILS_SQL + " and i.id = %s", (application_id, interview_id)).fetchone()
-    return RecruiterInterview.model_validate(row)
+def application_plan(connection, vacancy_id, pinned_plan_id):
+    if pinned_plan_id is not None:
+        return connection.execute(PINNED_PLAN_SQL, (pinned_plan_id,)).fetchone()
+    return connection.execute(LATEST_PLAN_SQL, (vacancy_id,)).fetchone()
 
 
-def record_event(connection, actor_id, application_id, interview_id, action, *, notice=None, recipient=None):
-    interview = recruiter_interview(connection, application_id, interview_id)
-    connection.execute(
-        """insert into hirewise.interview_audit (interview_id, version, action, actor_id)
-           values (%s, %s, %s, %s)""",
-        (interview_id, interview.version, action, actor_id),
-    )
-    if notice is None:
-        return interview
-    if not recipient:
-        raise HTTPException(409, "The candidate account has no email address for this notification.")
-
-    subject = {
-        "invite": "Your HireWise interview invitation",
-        "reschedule": "Your HireWise interview has been rescheduled",
-        "cancel": "Your HireWise interview has been cancelled",
-    }[notice]
-    date_format = "%Y-%m-%d %H:%M UTC"
-    starts = interview.starts_at.astimezone(UTC).strftime(date_format)
-    ends = interview.ends_at.astimezone(UTC).strftime(date_format)
-    message = (
-        f"{subject}\n\nVacancy: {interview.vacancy_title}\n"
-        f"Round {interview.round_number}: {interview.round_title}\nStart: {starts}\nEnd: {ends}\n"
-    )
-    if notice == "cancel":
-        message += f"Reason: {interview.cancellation_reason}\n"
-    else:
-        message += f"Meeting: {interview.meeting_url or interview.location}\n"
-    message += "\nSign in to HireWise to view your interview details."
-    connection.execute(
-        """insert into hirewise.interview_notification_outbox
-             (interview_id, version, kind, recipient, subject, message)
-           values (%s, %s, %s, %s, %s, %s)""",
-        (interview_id, interview.version, notice, recipient, subject, message),
-    )
-    return interview.model_copy(update={"notification_status": "pending"})
+class InterviewWorkspace(BaseModel):
+    interviews: list[RecruiterInterview]
+    interviewers: list[InterviewerOption]
+    plan_version: int
+    rounds: list[InterviewRound]
+    can_schedule: bool
 
 
 @router.get(RECRUITER_PATH, response_model=InterviewWorkspace)
 def get_recruiter_interviews(vacancy_id: UUID, application_id: UUID, recruiter: Account = Depends(require_recruiter)):
     with scheduling_transaction() as connection:
         application = application_context(connection, recruiter.id, vacancy_id, application_id)
-        plan = connection.execute(LATEST_PLAN_SQL, (vacancy_id,)).fetchone()
+        plan = application_plan(connection, vacancy_id, application[3])
         rounds = []
         if plan:
             rounds = [
@@ -284,17 +219,19 @@ def schedule_interview(
     with scheduling_transaction() as connection:
         application = application_context(connection, recruiter.id, vacancy_id, application_id, write=True, plan=True)
         require_shortlisted(application)
-        plan = connection.execute(LATEST_PLAN_SQL, (vacancy_id,)).fetchone()
+        plan = application_plan(connection, vacancy_id, application[3])
         if not plan or plan[1] != booking.plan_version:
             raise HTTPException(409, "The interview plan changed. Reload before scheduling.")
         if connection.execute(
             """select 1 from hirewise.vacancy_interview_rounds where plan_version_id = %s and round_number = %s""",
             (plan[0], booking.round_number),
         ).fetchone() is None:
-            raise HTTPException(422, "Select a round from the vacancy interview plan.")
+            raise HTTPException(422, "Select a round from the application interview plan.")
         require_active_interviewer(connection, booking.interviewer_id)
         lock_participant_calendars(connection, application[1], booking.interviewer_id)
         require_future(booking.starts_at)
+        if application[3] is None:
+            connection.execute(PIN_PLAN_SQL, (plan[0], application_id))
         (interview_id,) = connection.execute(
             INSERT_INTERVIEW_SQL,
             (application_id, vacancy_id, application[1], plan[0], booking.round_number, *booking_values(booking)),
@@ -354,10 +291,9 @@ def cancel_interview(
         current = current_interview(connection, application_id, interview_id, change.expected_version)
         lock_participant_calendars(connection, application[1], current[5])
         require_future(current[2])
-        connection.execute(CANCEL_SQL, (change.reason, interview_id))
-        return record_event(
-            connection, recruiter.id, application_id, interview_id, "cancelled",
-            notice="cancel" if current[3] else None, recipient=application[2],
+        return cancel_booking(
+            connection, recruiter.id, application_id, interview_id, change.reason,
+            published=current[3] is not None, recipient=application[2],
         )
 
 

@@ -4,7 +4,8 @@ import os
 
 import uvicorn
 
-from interview_test_support import SchedulingFixture, isolated_database
+from interview_notifications import DeliveryError, deliver_one
+from interview_test_support import FakeEmailProvider, SchedulingFixture, isolated_database
 
 
 def main():
@@ -33,6 +34,12 @@ def main():
                 "vacancyId": fixture.vacancies["engineering"],
                 "starts": fixture.start.isoformat(),
             }
+
+        @app.post("/__playwright/fail-next-delivery", include_in_schema=False)
+        def fail_next_delivery():
+            provider = FakeEmailProvider()
+            provider.failure = DeliveryError(retryable=False)
+            return {"processed": deliver_one(provider)}
 
         with patch.object(account.httpx, "get", side_effect=fixture.fake_auth):
             uvicorn.run(app, host="127.0.0.1", port=8017, access_log=False)

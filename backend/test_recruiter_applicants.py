@@ -164,6 +164,7 @@ class RecruiterApplicantsTests(unittest.TestCase):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
         previous_status = "screening"
         self.execute.return_value.fetchone.side_effect = [(1,), (previous_status,)]
+        cancel_interviews = self.enterContext(patch("staff.cancel_future_interviews"))
 
         response = self.client.patch(
             APPLICANT_STAGE_URL,
@@ -176,6 +177,9 @@ class RecruiterApplicantsTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "rejected"})
+        cancel_interviews.assert_called_once_with(
+            self.db.return_value.__enter__.return_value, APPLICATION_ID, RECRUITER_ID, "The application was rejected."
+        )
         self.assertEqual(
             self.execute.call_args_list[-2].args[1],
             ("rejected", APPLICATION_ID),
