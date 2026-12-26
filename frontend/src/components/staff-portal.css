@@ -256,9 +256,30 @@
 .staff-criteria-groups details { flex: 1; min-width: min(100%, 18ch); text-align: end; }
 .staff-criteria-groups details p { margin-top: 8px; text-align: start; color: var(--staff-secondary); }
 
+.staff-interview-rounds, .staff-interview-rounds__conflict, .staff-interview-rounds__fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.staff-interview-rounds > button, .staff-interview-rounds__conflict > button { justify-self: start; }
+.staff-interview-rounds .staff-interview-rounds__row {
+  display: grid;
+  min-width: 0;
+  gap: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--staff-border);
+  border-radius: 8px;
+  background: var(--staff-subtle);
+}
+.staff-interview-rounds__row > legend { padding-inline: 4px; font-weight: 600; }
+.staff-interview-rounds__title, .staff-interview-rounds__actions { grid-column: 1 / -1; }
+.staff-interview-rounds__row [aria-invalid='true'] { border-color: var(--staff-link); }
+.staff-interview-rounds__field-error { display: block; margin-top: 5px; color: var(--staff-link); font-size: 13px; }
+
 @container (min-width: 430px) {
   .staff-skill-editor { grid-template-columns: minmax(0, 1fr) 8.5rem auto; }
   .staff-profile-editor { grid-template-columns: minmax(0, 1fr) 5rem auto; }
+  .staff-interview-rounds .staff-interview-rounds__row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .staff-workflow { container-type: inline-size; }
 @media (max-width: 1120px) {

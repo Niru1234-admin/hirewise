@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import RecruiterApplicants from './RecruiterApplicants'
 import VacancyCriteriaDraft from './VacancyCriteriaDraft'
+import VacancyInterviewRounds, { type InterviewRoundsEditorHandle } from './VacancyInterviewRounds'
 import StaffPortalLayout, { StaffBack, StaffBadge, StaffHeading, StaffTable, type StaffSection, type StaffWorkspaceProps } from './StaffPortalLayout'
 
 const endpoint = '/api/staff/recruiter/vacancy-management'
@@ -19,6 +20,12 @@ type LoadState =
   | { kind: 'ready'; rows: Vacancy[]; loadedAt: number }
 type Editor = { kind: 'new' } | { kind: 'edit'; vacancy: Vacancy }
 type LifecycleAction = { kind: 'publish' | 'close'; vacancy: Vacancy }
+const vacancyTabs = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'criteria', label: 'Screening criteria' },
+  { id: 'rounds', label: 'Interview rounds' },
+] as const
+type VacancyTab = (typeof vacancyTabs)[number]['id']
 
 const expiredDraftMessage = 'Edit the draft and choose a future application deadline before publishing.'
 const uncertainActionMessage = 'Could not confirm the change. Check the refreshed vacancy status before retrying.'
@@ -59,7 +66,9 @@ export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
   const { accessToken } = props
   const [section, setSection] = useState<StaffSection>('dashboard')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [criteriaOpen, setCriteriaOpen] = useState(false)
+  const [vacancyTab, setVacancyTab] = useState<VacancyTab>('overview')
+  const [roundsSaving, setRoundsSaving] = useState(false)
+  const roundsEditor = useRef<InterviewRoundsEditorHandle>(null)
   const [applicantVacancy, setApplicantVacancy] = useState('')
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [refresh, setRefresh] = useState(0)
@@ -101,7 +110,7 @@ export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
   }
 
   function start(next: Editor) {
-    if (pending.current || action) return
+    if (pending.current || action || !canLeaveRounds()) return
     setNotice('')
     setError('')
     setSection('vacancies')
@@ -222,31 +231,45 @@ export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
     }
   }
 
-  function navigate(next: StaffSection) {
-    if (pending.current) return
+  function canLeaveRounds() {
+    return roundsEditor.current?.confirmLeave() ?? true
+  }
+
+  function navigate(next: StaffSection, applicantVacancyId = '') {
+    if (pending.current || !canLeaveRounds()) return false
     setSection(next)
     setSelectedId(null)
     setEditor(null)
     setAction(null)
-    setCriteriaOpen(false)
-    setApplicantVacancy('')
+    setVacancyTab('overview')
+    setApplicantVacancy(applicantVacancyId)
     setError('')
     setNotice('')
+    return true
   }
 
   function openVacancy(vacancy: Vacancy) {
-    navigate('vacancies')
+    if (!navigate('vacancies')) return
     setSelectedId(vacancy.id)
+  }
+
+  function selectVacancyTab(next: VacancyTab) {
+    if (next === vacancyTab || !canLeaveRounds()) return
+    setVacancyTab(next)
+    setAction(null)
   }
 
   const original = editor?.kind === 'edit' ? editor.vacancy : null
   const vacancy = state.kind === 'ready' ? state.rows.find(row => row.id === selectedId) : undefined
   const dashboard = section === 'dashboard'
+  const detailTitle = vacancyTab === 'overview' ? undefined : vacancyTabs.find(tab => tab.id === vacancyTab)?.label
+  const workspaceBusy = busy || roundsSaving
   const createAction = <button type="button" className="staff-button staff-button--primary"
     disabled={state.kind !== 'ready'} onClick={() => start({ kind: 'new' })}>Create vacancy</button>
 
   return (
-    <StaffPortalLayout {...props} sections={sections} section={section} navigate={navigate} busy={busy}>
+    <StaffPortalLayout {...props} sections={sections} section={section} navigate={navigate} busy={workspaceBusy}
+      onLogout={() => { if (canLeaveRounds()) props.onLogout() }}>
       {section === 'applicants' ? (
         <RecruiterApplicants accessToken={accessToken} initialVacancyId={applicantVacancy} />
       ) : (
@@ -290,17 +313,15 @@ export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
             </>
           ) : (
             <>
-              {selectedId && <StaffBack onClick={() => navigate('vacancies')} disabled={busy}>Back to vacancies</StaffBack>}
-              <StaffHeading title={criteriaOpen && vacancy ? 'Screening criteria'
+              {selectedId && <StaffBack onClick={() => navigate('vacancies')} disabled={workspaceBusy}>Back to vacancies</StaffBack>}
+              <StaffHeading title={detailTitle && vacancy ? detailTitle
                 : vacancy?.title ?? (dashboard ? 'Recruiter / HR Dashboard' : 'Vacancies')}
-                description={criteriaOpen && vacancy ? vacancy.title : selectedId ? undefined
+                description={detailTitle && vacancy ? vacancy.title : selectedId ? undefined
                   : dashboard ? 'Manage your assigned vacancies and review applications.'
                     : 'Create, publish and manage your assigned vacancies.'}
-                action={criteriaOpen ? undefined : vacancy && vacancy.status !== 'draft'
-                  ? <button className="staff-button staff-button--primary" type="button" disabled={busy} onClick={() => {
-                    navigate('applicants')
-                    setApplicantVacancy(vacancy.id)
-                  }}>View applicants</button> : !selectedId ? createAction : undefined}
+                action={detailTitle ? undefined : vacancy && vacancy.status !== 'draft'
+                  ? <button className="staff-button staff-button--primary" type="button" disabled={busy}
+                    onClick={() => navigate('applicants', vacancy.id)}>View applicants</button> : !selectedId ? createAction : undefined}
               />
               {notice && <p className="staff-feedback" role="status">{notice}</p>}
               {error && <p className="staff-feedback staff-feedback--error" role="alert">{error}</p>}
@@ -315,27 +336,30 @@ export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
               {vacancy && (
                 <>
                   <nav className="staff-tabs" aria-label="Vacancy detail">
-                    <button type="button" aria-current={criteriaOpen ? undefined : 'page'} disabled={busy}
-                      onClick={() => { setCriteriaOpen(false); setAction(null) }}>Overview</button>
-                    <button type="button" aria-current={criteriaOpen ? 'page' : undefined} disabled={busy}
-                      onClick={() => { setCriteriaOpen(true); setAction(null) }}>Screening criteria</button>
-                    {vacancy.status !== 'draft' && <button type="button" disabled={busy} onClick={() => {
-                      navigate('applicants')
-                      setApplicantVacancy(vacancy.id)
-                    }}>Applicants</button>}
+                    {vacancyTabs.map(({ id, label }) => (
+                      <button key={id} type="button" aria-current={vacancyTab === id ? 'page' : undefined}
+                        disabled={workspaceBusy} onClick={() => selectVacancyTab(id)}>{label}</button>
+                    ))}
+                    {vacancy.status !== 'draft' && <button type="button" disabled={workspaceBusy}
+                      onClick={() => navigate('applicants', vacancy.id)}>Applicants</button>}
                   </nav>
                   <div className="staff-split staff-panel">
-                    <div className={criteriaOpen ? 'staff-split__main staff-workflow' : 'staff-split__main'}>
-                      {criteriaOpen ? (
+                    <div className={'staff-split__main' + (vacancyTab === 'overview' ? '' : ' staff-workflow')}>
+                      {vacancyTab === 'rounds' && (
+                        <VacancyInterviewRounds key={vacancy.id} vacancyId={vacancy.id} accessToken={accessToken}
+                          onSavingChange={setRoundsSaving} ref={roundsEditor} />
+                      )}
+                      {vacancyTab === 'criteria' && (
                         <VacancyCriteriaDraft key={vacancy.id} vacancyId={vacancy.id} accessToken={accessToken} />
-                      ) : (
+                      )}
+                      {vacancyTab === 'overview' && (
                         <>
                           <h2>Job description</h2>
                           <p className="staff-job-description">{vacancy.description}</p>
                           <div className="staff-divider">
                             <h3>Screening criteria</h3>
                             <button type="button" className="staff-button" disabled={busy}
-                              onClick={() => { setCriteriaOpen(true); setAction(null) }}>View criteria</button>
+                              onClick={() => selectVacancyTab('criteria')}>View criteria</button>
                           </div>
                         </>
                       )}
@@ -348,10 +372,11 @@ export default function RecruiterVacancyWorkspace(props: StaffWorkspaceProps) {
                           {deadlineFormat.format(new Date(vacancy.closes_at))}
                         </time></dd></div>
                       </dl>
-                      {criteriaOpen ? <div className="staff-divider">
+                      {vacancyTab === 'criteria' && <div className="staff-divider">
                         <h3>Source job description</h3>
                         <p className="staff-job-description">{vacancy.description}</p>
-                      </div> : (
+                      </div>}
+                      {vacancyTab === 'overview' && (
                         <>
                           {vacancy.status !== 'closed' && state.kind === 'ready' && Date.parse(vacancy.closes_at) <= state.loadedAt && (
                             <p>Deadline passed. Applications are unavailable.</p>
