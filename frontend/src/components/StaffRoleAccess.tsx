@@ -6,6 +6,7 @@ import { Input } from './base/input/input'
 import { CandidateAuthBrand, CandidateAuthVisual } from './CandidateAuthVisual'
 import RecruiterVacancyWorkspace from './RecruiterVacancyWorkspace'
 import StaffPortalLayout, { StaffHeading } from './StaffPortalLayout'
+import { InterviewerSchedule } from './InterviewDetails'
 import StaffAccountManagement from './StaffAccountManagement'
 import type { StaffRoleRoute } from './staffRoleRoutes'
 import './staff-auth.css'
@@ -241,6 +242,10 @@ export default function StaffRoleAccess({ config, workspace }: Props) {
         message,
       }
       if (config.role === 'admin') return <StaffAccountManagement key={props.user.id} {...props} />
+
+      if (config.role === 'interviewer') return <StaffPortalLayout {...props} sections={['dashboard']}>
+        <InterviewerSchedule key={props.user.id} accessToken={props.accessToken} />
+      </StaffPortalLayout>
 
       const title = config.role === 'hiring_manager' ? 'Hiring Manager' : config.title
       return (

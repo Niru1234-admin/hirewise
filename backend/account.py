@@ -44,5 +44,8 @@ def get_my_account(authorization: str | None = Header(default=None)):
     if response.status_code != 200:
         raise HTTPException(status_code=503, detail="Account service unavailable.")
 
-    user = response.json()
-    return Account(id=user["id"], email=user["email"])
+    try:
+        user = response.json()
+        return Account(id=user["id"], email=user["email"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=503, detail="Account service unavailable.") from None

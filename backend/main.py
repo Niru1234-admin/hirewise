@@ -31,6 +31,7 @@ from cv_match_ranking import router as cv_match_ranking_router
 from vacancy_management import router as vacancy_management_router
 from vacancy_lifecycle import router as vacancy_lifecycle_router
 from interview_rounds import router as interview_rounds_router
+from interview_scheduling import router as interview_scheduling_router
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -50,6 +51,7 @@ app.include_router(cv_match_ranking_router)
 app.include_router(vacancy_management_router)
 app.include_router(vacancy_lifecycle_router)
 app.include_router(interview_rounds_router)
+app.include_router(interview_scheduling_router)
 logger = logging.getLogger(__name__)
 
 

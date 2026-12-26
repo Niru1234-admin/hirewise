@@ -1,0 +1,42 @@
+"""Loopback test server for browser tests against the real API and fresh PostgreSQL."""
+
+import os
+
+import uvicorn
+
+from interview_test_support import SchedulingFixture, isolated_database
+
+
+def main():
+    dsn = os.environ["INTERVIEW_TEST_DATABASE_URL"]
+    with isolated_database(dsn) as database_url:
+        os.environ.update({
+            "DATABASE_URL": database_url,
+            "SUPABASE_URL": "http://127.0.0.1:1",
+            "SUPABASE_PUBLISHABLE_KEY": "synthetic",
+            "PYTHON_DOTENV_DISABLED": "1",
+        })
+        from main import app
+        from unittest.mock import patch
+
+        import account
+        from cv_uploads import db_connection
+
+        with db_connection() as connection:
+            fixture = SchedulingFixture(connection)
+
+        @app.get("/__playwright/fixtures", include_in_schema=False)
+        def test_fixtures():
+            return {
+                "users": fixture.users,
+                "applicationId": fixture.applications["engineering", "candidate"],
+                "vacancyId": fixture.vacancies["engineering"],
+                "starts": fixture.start.isoformat(),
+            }
+
+        with patch.object(account.httpx, "get", side_effect=fixture.fake_auth):
+            uvicorn.run(app, host="127.0.0.1", port=8017, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

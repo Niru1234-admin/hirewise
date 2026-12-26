@@ -5,6 +5,7 @@ from uuid import UUID
 
 import httpx
 import psycopg
+from psycopg import sql
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
@@ -105,29 +106,29 @@ def list_vacancy_applicants(
     recruiter: Account = Depends(require_recruiter),
     filters: ApplicantFilters = Depends(read_applicant_filters),
 ) -> list[VacancyApplicantListItem]:
-    skill_column = CURRENT_CV_SKILLS_COLUMN if filters.skill else ""
+    query = sql.SQL("""
+        select application.id,
+               application.first_name || ' ' || application.last_name,
+               application.submitted_at,
+               application.status,
+               {CV_NEEDS_REVIEW}
+               {skill_column}
+        from hirewise.recruiter_vacancy_assignments as assignment
+        left join hirewise.applications as application
+          on application.vacancy_id = assignment.vacancy_id
+        left join hirewise.application_cv_profiles as profile
+          on profile.application_id = application.id
+         and profile.upload_id = application.upload_id
+        where assignment.recruiter_id = %s
+          and assignment.vacancy_id = %s
+        order by application.submitted_at desc, application.id
+    """).format(
+        CV_NEEDS_REVIEW=sql.SQL(CV_NEEDS_REVIEW),
+        skill_column=sql.SQL(CURRENT_CV_SKILLS_COLUMN if filters.skill else ""),
+    )
     try:
         with db_connection() as connection:
-            rows = connection.execute(
-                f"""
-                select application.id,
-                       application.first_name || ' ' || application.last_name,
-                       application.submitted_at,
-                       application.status,
-                       {CV_NEEDS_REVIEW}
-                       {skill_column}
-                from hirewise.recruiter_vacancy_assignments as assignment
-                left join hirewise.applications as application
-                  on application.vacancy_id = assignment.vacancy_id
-                left join hirewise.application_cv_profiles as profile
-                  on profile.application_id = application.id
-                 and profile.upload_id = application.upload_id
-                where assignment.recruiter_id = %s
-                  and assignment.vacancy_id = %s
-                order by application.submitted_at desc, application.id
-                """,
-                (recruiter.id, vacancy_id),
-            ).fetchall()
+            rows = connection.execute(query.as_string(), (recruiter.id, vacancy_id)).fetchall()
     except (psycopg.Error, KeyError) as error:
         logger.warning("Could not load vacancy applicants (%s)", type(error).__name__)
         raise HTTPException(503, "Could not load applicants.") from error

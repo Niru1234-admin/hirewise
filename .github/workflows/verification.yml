@@ -1,0 +1,129 @@
+name: Verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env:
+          POSTGRES_PASSWORD: hirewise-test-only
+          POSTGRES_DB: hirewise_sprint2_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd 'pg_isready -U postgres -d hirewise_sprint2_test'
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PYTHON_DOTENV_DISABLED: '1'
+      DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/unused
+      SUPABASE_URL: http://127.0.0.1:1
+      SUPABASE_PUBLISHABLE_KEY: synthetic-ci
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: synthetic-ci
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '24'
+      - name: Configure disposable PostgreSQL connection
+        shell: bash
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          echo "INTERVIEW_TEST_DATABASE_URL=postgresql://postgres:hirewise-test-only@127.0.0.1:${POSTGRES_PORT}/hirewise_sprint2_test" >> "$GITHUB_ENV"
+      - name: Install backend dependencies and OCR
+        run: |
+          python -m pip install --only-binary=:all: -r backend/requirements.txt
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y tesseract-ocr
+      - name: Backend unit and PostgreSQL integration tests
+        working-directory: backend
+        shell: bash
+        run: |
+          mkdir -p ../test-results
+          python -m unittest discover -v 2>&1 | tee ../test-results/unittest.log
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+      - name: Frontend lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Frontend production build
+        working-directory: frontend
+        run: npm run build
+      - name: Playwright Chromium
+        working-directory: frontend
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Browser acceptance tests
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hirewise-test-evidence
+          path: |
+            test-results/
+            frontend/test-results/
+            frontend/playwright-report/
+          retention-days: 14
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '24'
+      - name: Install Python security tools
+        run: |
+          python -m pip install --only-binary=:all: -r backend/requirements-security.txt
+      - name: Python dependency advisories
+        run: bash scripts/security-checks.sh python-dependencies
+      - name: Python source security
+        if: '!cancelled()'
+        run: bash scripts/security-checks.sh python-source
+      - name: npm dependency advisories
+        if: '!cancelled()'
+        run: bash scripts/security-checks.sh npm-dependencies
+      - name: Redacted Git secret scan
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" gitleaks
+          PATH="$RUNNER_TEMP:$PATH" bash scripts/security-checks.sh secrets
+      - name: Upload security evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: hirewise-security-evidence
+          path: test-results/security/
+          retention-days: 14
