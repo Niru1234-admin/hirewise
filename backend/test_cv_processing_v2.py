@@ -4,11 +4,11 @@ import json
 import shutil
 import unittest
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from PIL import Image, ImageDraw, ImageFont
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     DecodedStreamObject, DictionaryObject, NameObject,
 )
@@ -59,16 +59,8 @@ def text_pdf(page_lines: list[list[str]]) -> bytes:
 
 
 def scanned_pdf() -> bytes:
-    image = Image.new("RGB", (1500, 900), "white")
-    font = ImageFont.load_default(size=58)
-    draw = ImageDraw.Draw(image)
-    draw.text((90, 90), "SYNTHETIC TEST PROFILE", font=font, fill="black")
-    draw.text((90, 240), "Skills: Python and Docker", font=font, fill="black")
-    draw.text((90, 390), "Projects: REST API development", font=font, fill="black")
-    output = BytesIO()
-    image.save(output, "PDF", resolution=180)
-    image.close()
-    return output.getvalue()
+    fixture = Path(__file__).parent / "test_fixtures" / "synthetic_scanned_cv.pdf"
+    return fixture.read_bytes()
 
 
 def reply(items, reason="stop"):
@@ -143,6 +135,21 @@ class DocumentV2Tests(unittest.TestCase):
         self.assertEqual(len(pages), 2)
         self.assertIn("Kotlin", pages[0])
         self.assertIn("python", pages[1].lower())
+
+    @unittest.skipUnless(shutil.which("tesseract"), "Install Tesseract for real OCR test")
+    def test_sparse_native_text_does_not_hide_scanned_content(self):
+        writer = PdfWriter()
+        writer.append(BytesIO(scanned_pdf()))
+        overlay = PdfReader(BytesIO(text_pdf([["Synthetic header"]])))
+        page = writer.pages[0]
+        page.merge_translated_page(overlay.pages[0], 0, -940, over=True)
+        self.assertEqual(page.extract_text().strip(), "Synthetic header")
+        output = BytesIO()
+        writer.write(output)
+
+        pages = read_cv_pages(output.getvalue())
+        self.assertIn("python", pages[0].lower())
+        self.assertIn("docker", pages[0].lower())
 
     def test_scan_correction_page_count_needs_no_ocr(self):
         with patch("cv_documents.ocr_pdf_page") as ocr:

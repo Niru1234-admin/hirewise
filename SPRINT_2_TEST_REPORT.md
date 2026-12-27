@@ -3,21 +3,44 @@
 
 - **Branch** `feature/sprint-02-interview-scheduling`
 - **Base** `659d84c` from fetched `origin/main`, including the Sprint 1 redesign and SCRUM-263
-- **Verification date** 26 December 2026
+- **Verification dates** 26 and 27 December 2026
+- **PR #43 head under review** `d1fd0fe` plus the local CI fixes
 
 ## Results
 
 | Check | Local result | Evidence |
 | --- | --- | --- |
-| Python unittest and FastAPI | 308 passed with zero skips, including both real OCR regressions and 25 PostgreSQL scheduling integration tests. | [Unittest log](test-results/unittest.log) |
-| Concurrent booking and terminal-stage stress | 100 races passed across five scenarios, with 20 runs each. Three scenarios verified one booking succeeds and the competing booking receives 409. Withdrawal and rejection each waited for the booking transaction, then cancelled the resulting future reservation. | [Repeated race log](test-results/booking-race-repeat.log) |
-| PostgreSQL migrations | All 22 migrations applied to fresh disposable PostgreSQL 17.12 databases. Verified `btree_gist` 1.7, competing writes, rollback, and direct client-role permissions. | [Database fixture](backend/interview_test_support.py), [migration 022](supabase/migrations/022_create_interview_scheduling.sql) |
-| Browser acceptance | One Chromium lifecycle scenario passed with eight screenshots, including terminal email failure and automatic cancellation on withdrawal after a vacancy plan edit. The API and database were real, with synthetic Supabase authentication and fake email delivery. | [HTML report](frontend/playwright-report/index.html), [JUnit report](frontend/test-results/junit.xml) |
+| Python unittest and FastAPI | 309 passed with zero skips, including the PostgreSQL and real OCR regressions. | [Unittest log](test-results/unittest.log) |
+| PostgreSQL integration and migrations | All 25 passed on disposable PostgreSQL 17.12, with all 22 migrations applied and `btree_gist` 1.7 available. Verified booking races, rollback, and direct client-role permissions. | [Integration log](test-results/postgresql-integration.log), [Database fixture](backend/interview_test_support.py) |
+| Concurrent booking and terminal-stage stress | The 26 December run recorded 100 passes across five scenarios. The 27 December integration run exercised the same five race scenarios. | [Integration log](test-results/postgresql-integration.log) |
+| Scanned-PDF OCR | All 11 document tests passed, including three cases using real Tesseract for an image-only scan, mixed-page provenance, and sparse native text. | [OCR log](test-results/ocr-regression.log), [OCR comparison log](test-results/ocr-parity.log) |
+| Browser acceptance | One pinned Chromium lifecycle scenario passed with eight screenshots, including terminal email failure and automatic cancellation on withdrawal after a vacancy plan edit. The API and database were real, with synthetic Supabase authentication and fake email delivery. | [HTML report](frontend/playwright-report/index.html), [JUnit report](frontend/test-results/junit.xml) |
 | Frontend lint and build | Both passed after a clean lockfile install. Vite reported the existing bundle-size warning. | [Lint output](test-results/frontend-lint.log), [Build output](test-results/frontend-build.log) |
-| npm dependency audit | Passed with zero known advisories after updating `minimatch` and its lockfile dependencies. | [npm audit output](test-results/security/npm-dependencies.json) |
-| Python dependency audit | Exited 1 with one finding, CVE-2026-137940 in Pillow 13.0.0. | [pip-audit output](test-results/security/python-dependencies.json) |
-| Python source scan | Bandit passed at the configured medium-or-higher severity and confidence threshold. Replaced the flagged recruiter SQL interpolation with Psycopg SQL composition and bound application parameters. | [Bandit output](test-results/security/python-source.json) |
-| Git secret scan | Gitleaks 8.30.1 found zero leaks in the 108 commits preceding the corrections and in the staged correction patch. | [Redacted Git scan](test-results/security/git-secrets.json), [Redacted patch scan](test-results/security/feature-diff-secrets.json) |
+| npm dependency audit | Zero known advisories at the configured low-or-higher threshold. | [npm audit output](test-results/security/npm-dependencies.json) |
+| Python dependency audit | Baseline exit 1 with one advisory in 27 packages. Updated exit 0 with 26 packages and zero known advisories. | [Baseline audit](test-results/security/python-dependencies-before.json), [Updated audit](test-results/security/python-dependencies.json) |
+| Python source scan | Bandit 1.9.4 exited 0 with zero findings at the configured medium-or-higher severity and confidence thresholds. | [Bandit output](test-results/security/python-source.json) |
+| Git secret scan | Gitleaks 8.30.1 found zero leaks in 95 commits and the current text patch. | [Redacted history scan](test-results/security/git-secrets.json), [Redacted patch scan](test-results/security/feature-diff-secrets.json) |
+| Workflow validation | actionlint 1.7.12 passed. The pinned PostgreSQL container reached healthy status, and the workflow's exact readiness step succeeded through the dynamic host port. | [actionlint output](test-results/actionlint.log), [Container verification](test-results/postgresql-service.log) |
+
+## PR #43 verification
+
+The tests job failed during **Initialize containers**. The runner passed the single-quoted, multiword health command through Docker service options, and Docker parsed `-U` as a CLI flag and exited 125. The workflow now uses GitHub's documented `--health-cmd pg_isready` syntax. Before tests, Psycopg connects through the dynamically published loopback port to `hirewise_sprint2_test`, executes `SELECT 1`, and exports the connection after success. Docker Desktop 29.9.3 initialized the exact pinned image and reported it healthy. Docker Hub's CDN lookup failed locally, so the test used the same verified digest from Docker Official Images on ECR Public. [Failed tests job](https://github.com/Niru1234-admin/hirewise/actions/runs/52052919398/job/160947962802), [GitHub PostgreSQL service documentation](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)
+
+The security job failed because `pip-audit` resolved Pillow 13.0.0 and reported one vulnerability, CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9). The advisory covers a process crash in ImageMath integer division and modulo. The Pillow advisory names 13.1.0 as the patched version, while the GitHub Advisory Database lists no published fix. Pillow's GitHub Releases and PyPI both listed 13.0.0 as the latest stable release on 27 December 2026. [Failed security job](https://github.com/Niru1234-admin/hirewise/actions/runs/52052919398/job/160947962859), [Pillow advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9), [GitHub Advisory Database](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), [Pillow releases](https://github.com/python-pillow/Pillow/releases/latest), [Pillow on PyPI](https://pypi.org/project/Pillow/)
+
+Pillow was a direct requirement for PDFium's optional `to_pil()` adapter and for synthetic scan generation in tests. The resolved dependency metadata showed no mandatory transitive Pillow requirements. pypdf declares it for its optional `image` and `full` extras, which the project does not install. The OCR routing uses only pypdf's image count. The sparse-text regression exercises that path in a clean Python 3.12.10 environment without PIL.
+
+| File | Change |
+| --- | --- |
+| `.github/workflows/verification.yml` | Use the single-token service health check and require a successful query to the disposable database before tests. The pinned image, dynamically assigned port, fixture migrations, and test jobs are preserved. |
+| `backend/requirements.txt` | Remove `Pillow>=11,<14`, which resolved to `pillow==13.0.0`. All other resolved runtime package versions matched between the two audit runs. |
+| `backend/cv_documents.py` | Encode the existing PDFium RGB raster to lossless PNG with `struct` and `zlib` before piping it to Tesseract. The PDF validation, raster limits, subprocess timeout, overall deadline, and child environment allowlist still apply. |
+| `backend/test_cv_processing_v2.py` and `backend/test_fixtures/synthetic_scanned_cv.pdf` | Reuse a PDF made by the previous synthetic fixture generator and exercise OCR on a scan with a sparse native text layer. |
+| `SPRINT_2_TEST_REPORT.md` | Record the CI failures, changes, and verification evidence. |
+
+The PNGs decoded to identical RGB pixels on the scan, an odd-width color page, and a large page near the raster cap. Seven paired OCR runs returned identical text. Median time on the synthetic scan was 0.516 seconds before and 0.469 seconds after. The expired-deadline check also passed. Standard-library PNG encoding kept the existing compressed handoff to Tesseract. [OCR comparison log](test-results/ocr-parity.log)
+
+The checks found no remaining advisories in the audited dependencies, and the Python audit gate still enforces failures. Local verification used Windows with Python 3.12.10, Node 26.13.1, and Tesseract 5.5.3, plus the pinned Linux PostgreSQL image and Playwright's pinned Chromium. The hosted Ubuntu jobs, which use Node 24, await the next PR run after review. The existing Vite large-chunk warning still appears. Automated coverage is sufficient for this patch. Staging checks for real Supabase authentication and email delivery remain rollout checks. Local tests used disposable databases, synthetic accounts, and fake email delivery.
 
 ## Story acceptance tests
 
@@ -71,7 +94,7 @@ The API writes the outbox alongside each published change. It never starts a del
 | --- | --- |
 | A01 Broken Access Control | Verified bearer authentication, vacancy assignment, application ownership, and active interviewer scope. `test_sec_01_role_privileges_and_rls` checks RLS and privilege revocation for both Supabase client roles. `test_sec_04_mutations_cannot_cross_application_scope` verifies nested record scope. |
 | A02 Security Misconfiguration | The three scheduling tables enable RLS and revoke client-role access, including inherited default table grants. Test services use loopback, synthetic config and database names reserved for tests. |
-| A03 Software Supply Chain Failures | GitHub Actions and the PostgreSQL image are pinned by digest or commit. CI installs from the npm lockfile, verifies the Gitleaks archive hash and runs reusable dependency and source scans. The Python audit gate remains active for the open Pillow advisory. |
+| A03 Software Supply Chain Failures | GitHub Actions and the PostgreSQL image are pinned by digest or commit. CI installs from the npm lockfile, verifies the Gitleaks archive hash and runs reusable dependency and source scans. The Python audit gate remains active. The updated scan found zero known advisories. |
 | A04 Cryptographic Failures | New online meeting links require HTTPS and the optional email provider uses a fixed HTTPS endpoint. Existing Supabase bearer verification is reused. Production transport and secret configuration were outside the isolated verification. |
 | A05 Injection | SQL inputs are bound, state and input sizes are validated, and text is rendered as text. The backend accepts direct HTTPS joins from Google Meet, Zoom and Microsoft Teams without fetching or resolving the submitted URL. `test_sec_02_input_validation_and_safe_error_responses` exercises rejected inputs. |
 | A06 Insecure Design | PostgreSQL owns the uniqueness and overlap constraints. Version checks, transaction-scoped authorization, and consistently ordered calendar locks cover booking races and stale changes. |
@@ -82,9 +105,7 @@ The API writes the outbox alongside each published change. It never starts a del
 
 [OWASP Top 10:2025](https://top10.owasp.org/2025/)
 
-- **Open dependency advisory.** GHSA-rr9w-vmjp-9cg9 covers a process crash in signed-integer ImageMath division and modulo. Repository searches found no `ImageMath` imports or calls, and the scanned CV path uses PDFium to render bounded PDF pages, Pillow to convert and encode them, and Tesseract to read the results. The affected operations are absent from that path. Removing Pillow would break scanned CV processing and the existing OCR regressions. GitHub lists no patched distribution and PyPI lists 13.0.0 as the latest release. [GitHub advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), [Pillow on PyPI](https://pypi.org/project/Pillow/)
-- **Temporary mitigation and upgrade.** Keep the existing PDF-only input validation and OCR size and time limits. Keep ImageMath and TIFF input out of the CV pipeline. When a patched stable wheel is available, raise the minimum in `backend/requirements.txt` to the first verified fixed version, install it with CI's Python version, run `python -m pip_audit -r backend/requirements.txt`, and rerun both real OCR regressions and the backend suite before updating the deployment. The audit remains a failing CI gate while it reports the advisory.
-- **Hosted checks and live delivery.** Actionlint passes after moving the dynamically assigned PostgreSQL port into a step-level expression. The verification workflow runs on pull requests, pushes to `main`, and manual dispatch once the workflow is available on the default branch. A feature-branch push alone does not start it. Hosted CI and real Supabase authentication still need verification. Recorded delivery tests used the fake provider. Use the isolated inbox procedure below for real delivery.
+- **Hosted verification and live delivery.** The verification workflow runs on pull requests, pushes to `main`, and manual dispatch once it is on the default branch. The PR fixes were validated locally and await hosted checks. The browser and integration tests used fake delivery. The inbox procedure below covers a separately approved staging smoke test.
 
 ## Migration 022 rollout
 
