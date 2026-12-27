@@ -36,7 +36,7 @@ def applicant(number, score=None, *, stage="submitted", ready=True, needs_review
         stored = score is not None
     return (
         UUID(int=number), f"Synthetic Applicant {number}", SUBMITTED + timedelta(minutes=number),
-        stage, needs_review, ready, stored, score,
+        stage, needs_review, ready, stored, score, "accepted", False,
     )
 
 
@@ -74,7 +74,7 @@ class CvMatchRankingTests(unittest.TestCase):
             self.assertEqual(params, (VACANCY,))
             return Mock(**{"fetchone.return_value": self.approval})
         if statement == READ_RANKED_APPLICANTS_SQL:
-            self.assertEqual(params, (self.expected_approval, SCORER_VERSION, VACANCY))
+            self.assertEqual(params, (self.expected_approval, self.expected_approval, SCORER_VERSION, VACANCY))
             return Mock(**{"fetchall.return_value": self.applicants})
         self.fail(f"Unexpected statement {statement}")
 

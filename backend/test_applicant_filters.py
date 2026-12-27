@@ -111,6 +111,9 @@ class ApplicantFiltersTests(unittest.TestCase):
             (*listed(104, "Tied match", "screening"), True, True, 86, cv_skills("HTML")),
             (*listed(103, "Other tied match"), True, True, 86, cv_skills("Python")),
         ]
+        self.ranked_result.fetchall.return_value = [
+            (*row[:8], "accepted", False, *row[8:]) for row in self.ranked_result.fetchall.return_value
+        ]
         response = self.client.get(f"{PATH}/ranked-applicants", params={"stage": "screening", "skill": "HTML"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
@@ -118,7 +121,7 @@ class ApplicantFiltersTests(unittest.TestCase):
             [("Tied match", 1, 86), ("Zero coverage", 3, 0), ("No current score", None, None)],
         )
         self.ranked_db.execute.assert_called_once_with(
-            READ_RANKED_APPLICANTS_WITH_SKILLS_SQL, (APPROVAL, SCORER_VERSION, VACANCY)
+            READ_RANKED_APPLICANTS_WITH_SKILLS_SQL, (APPROVAL, APPROVAL, SCORER_VERSION, VACANCY)
         )
         self.assertEqual(response.headers["cache-control"], "private, no-store")
 
@@ -126,6 +129,9 @@ class ApplicantFiltersTests(unittest.TestCase):
         self.read_approval.return_value = None
         self.ranked_result.fetchall.return_value = [
             (*listed(101, "Parsed CV"), True, False, None, cv_skills("Docker")),
+        ]
+        self.ranked_result.fetchall.return_value = [
+            (*row[:8], "accepted", False, *row[8:]) for row in self.ranked_result.fetchall.return_value
         ]
         response = self.client.get(f"{PATH}/ranked-applicants", params={"skill": "Docker"})
         self.assertEqual(response.status_code, 200, response.text)

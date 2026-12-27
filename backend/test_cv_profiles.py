@@ -3,7 +3,7 @@ import unittest
 from contextlib import nullcontext
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import Mock, MagicMock, patch
 from uuid import UUID
 
 import httpx
@@ -86,7 +86,12 @@ class CvProfileRouteTests(unittest.TestCase):
         self.db = self.enterContext(
             patch("cv_profiles.db_connection", side_effect=lambda: nullcontext(self.connection))
         )
-        self.rows = self.connection.execute.return_value.fetchone
+        self.rows = Mock()
+        # Profile-source queries include application consent and file verification.
+        def profile_row():
+            row = self.rows()
+            return (*row, "accepted", None) if row and len(row) == 8 else row
+        self.connection.execute.return_value.fetchone.side_effect = profile_row
 
     def test_non_recruiter_is_denied_before_profile_lookup(self):
         def deny_recruiter_access():
@@ -121,7 +126,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.assertEqual(response.json()["revision"], str(REVISION))
         self.assertIs(response.json()["recruiter_corrected"], False)
         self.assertIn("no-store", response.headers["cache-control"])
-        read_pdf.assert_called_once_with("fictional/submitted.pdf")
+        read_pdf.assert_called_once_with("fictional/submitted.pdf", None)
         read_query, save_query = self.connection.execute.call_args_list
         self.assertEqual(read_query.args[1], (RECRUITER, VACANCY, APPLICATION))
         self.assertEqual(save_query.args[1][-4:], (RECRUITER, VACANCY, APPLICATION, UPLOAD))
@@ -150,7 +155,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [PARSED, CORRECTED[2:]]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF") as read_pdf,
-            patch("cv_profiles.read_cv_page_count", return_value=1),
+            patch("cv_profiles.pdf_worker", return_value=b"1"),
             patch("cv_profiles.extract_cv") as extract,
         ):
             response = self.client.patch(URL, json=CORRECTION)
@@ -160,7 +165,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.assertEqual(response.json()["revision"], str(NEXT_REVISION))
         self.assertIs(response.json()["recruiter_corrected"], True)
         self.assertIn("no-store", response.headers["cache-control"])
-        read_pdf.assert_called_once_with("fictional/submitted.pdf")
+        read_pdf.assert_called_once_with("fictional/submitted.pdf", None)
         extract.assert_not_called()
         args = self.connection.execute.call_args.args[1]
         self.assertEqual(args[:4], (RECRUITER, VACANCY, APPLICATION, UPLOAD))
@@ -179,7 +184,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [PARSED, None, CORRECTED]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_page_count", return_value=1),
+            patch("cv_profiles.pdf_worker", return_value=b"1"),
         ):
             response = self.client.patch(URL, json=CORRECTION)
 
@@ -193,7 +198,7 @@ class CvProfileRouteTests(unittest.TestCase):
         }
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_page_count", return_value=1),
+            patch("cv_profiles.pdf_worker", return_value=b"1"),
             patch("cv_profiles.save_cv_correction") as save,
         ):
             response = self.client.patch(URL, json=change)
@@ -215,7 +220,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.rows.side_effect = [legacy, CORRECTED[2:]]
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_page_count", return_value=1),
+            patch("cv_profiles.pdf_worker", return_value=b"1"),
         ):
             response = self.client.patch(URL, json={**CORRECTION, "skills_reviewed": True})
         self.assertEqual(response.status_code, 200)
@@ -231,7 +236,7 @@ class CvProfileRouteTests(unittest.TestCase):
         self.assertIsNone(result["profile"])
         with (
             patch("cv_profiles.read_candidate_cv_pdf", return_value=b"saved PDF"),
-            patch("cv_profiles.read_cv_page_count", return_value=1),
+            patch("cv_profiles.pdf_worker", return_value=b"1"),
         ):
             response = self.client.patch(URL, json={**CORRECTION, "skills_reviewed": True})
         self.assertEqual(response.status_code, 200)

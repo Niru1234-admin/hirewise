@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from account import Account
 from cv_match_scores import MatchKey, match_transaction, read_match_inputs, read_stored_match
-from cv_match_scoring import WEIGHTS
+from cv_match_scoring import WEIGHTS, WEIGHTED_SCORER_VERSION
 from cv_profiles import PRIVATE_HEADERS, ExtractedCv
 from skill_matching import canonical_skill_key, is_skill_heading, mentions_skill, recorded_skill_keys
 from staff import require_recruiter
@@ -96,7 +96,7 @@ def review_gap(
     return read_reviews(connection, key)
 
 
-def evidence_rows(result: dict, stored_profile: dict, reviews: dict) -> list[dict]:
+def evidence_rows(result: dict, stored_profile: dict, reviews: dict, weights: dict[str, int] | None = None) -> list[dict]:
     profile = ExtractedCv.model_validate(stored_profile)
     references: dict[str, set[tuple[int, str]]] = {}
     for skill in profile.skills:
@@ -110,7 +110,7 @@ def evidence_rows(result: dict, stored_profile: dict, reviews: dict) -> list[dic
     ]
     evidence = []
     for item in result["evidence"]:
-        weight = WEIGHTS[item["priority"]]
+        weight = weights[item["criterion"]] if weights is not None else WEIGHTS[item["priority"]]
         review = reviews.get(item["criterion"]) if item["status"] == "missing_evidence" else None
         matched = item["status"] == "supported"
         key_name = canonical_skill_key(item["criterion"])
@@ -169,7 +169,11 @@ def load_match_evidence(
             return {
                 "status": "ready",
                 **versions,
-                "evidence": evidence_rows(result, inputs.profile, reviews),
+                "evidence": evidence_rows(
+                    result, inputs.profile, reviews,
+                    {skill.name: skill.weight_bps for skill in inputs.criteria.values()}
+                    if key[3] == WEIGHTED_SCORER_VERSION else None,
+                ),
             }
     except SerializationFailure as error:
         raise stale_evidence() from error

@@ -13,6 +13,8 @@ from account import Account, get_my_account
 from applicant_filters import (
     ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, CV_NEEDS_REVIEW, read_applicant_filters,
 )
+from cv_file_security import CvVerificationUnavailable, UnsafeCv
+from screening_consent import ConsentChoice
 from cv_uploads import db_connection, read_candidate_cv_pdf
 from interview_lifecycle import cancel_future_interviews
 
@@ -167,6 +169,7 @@ def list_vacancy_applicants(
 class VacancyApplicantDetail(VacancyApplicant):
     vacancy_id: UUID
     vacancy_title: str
+    ai_consent: ConsentChoice | None = None
 
 
 @router.get(
@@ -188,7 +191,8 @@ def get_vacancy_applicant_detail(
                        application.submitted_at,
                        application.status,
                        vacancy.id,
-                       vacancy.title
+                       vacancy.title,
+                       application.ai_consent
                 from hirewise.recruiter_vacancy_assignments as assignment
                 join hirewise.applications as application
                   on application.vacancy_id = assignment.vacancy_id
@@ -214,7 +218,7 @@ def get_vacancy_applicant_detail(
             headers={"Cache-Control": "no-store"},
         )
 
-    found_id, candidate_name, submitted_at, status, found_vacancy_id, vacancy_title = row
+    found_id, candidate_name, submitted_at, status, found_vacancy_id, vacancy_title, ai_consent = row
     response.headers["Cache-Control"] = "no-store"
     return VacancyApplicantDetail(
         application_id=found_id,
@@ -223,6 +227,7 @@ def get_vacancy_applicant_detail(
         status=status,
         vacancy_id=found_vacancy_id,
         vacancy_title=vacancy_title,
+        ai_consent=ai_consent,
     )
 
 class ApplicantStageChange(BaseModel):
@@ -334,7 +339,7 @@ def get_vacancy_applicant_cv(
         with db_connection() as connection:
             row = connection.execute(
                 """
-                select upload.storage_key
+                select upload.storage_key, upload.verified_sha256
                 from hirewise.recruiter_vacancy_assignments as assignment
                 join hirewise.applications as application
                   on application.vacancy_id = assignment.vacancy_id
@@ -354,14 +359,16 @@ def get_vacancy_applicant_cv(
         raise HTTPException(404, "CV not found.")
 
     try:
-        pdf = read_candidate_cv_pdf(row[0])
+        pdf = read_candidate_cv_pdf(*row)
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 404:
             raise HTTPException(404, "CV not found.") from error
 
         logger.warning("Applicant CV storage returned %s", error.response.status_code)
         raise HTTPException(503, "Could not load the submitted CV.") from error
-    except (httpx.RequestError, KeyError, ValueError) as error:
+    except UnsafeCv as error:
+        raise HTTPException(422, "This CV could not be verified.") from error
+    except (httpx.RequestError, KeyError, ValueError, CvVerificationUnavailable) as error:
         logger.warning("Applicant CV read failed (%s)", type(error).__name__)
         raise HTTPException(503, "Could not load the submitted CV.") from error
 

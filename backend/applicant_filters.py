@@ -10,11 +10,14 @@ from skill_matching import canonical_skill_key, recorded_skill_keys, valid_skill
 # The applicant queries provide the profile for the application's current upload.
 # Select only the skill entries and only when the recruiter requests a skill filter.
 CV_NEEDS_REVIEW = """
-    coalesce(profile.status = 'needs_review'
+    (application.status <> 'withdrawn' and (
+        application.ai_consent is distinct from 'accepted'
+        or coalesce(profile.status = 'needs_review'
              or (profile.status = 'parsed' and not profile.skills_verified), false)
+    ))
 """
 CURRENT_CV_SKILLS_COLUMN = """
-    , case when profile.status = 'parsed' and profile.skills_verified
+    , case when application.ai_consent = 'accepted' and profile.status = 'parsed' and profile.skills_verified
            then coalesce(profile.recruiter_profile, profile.profile) -> 'skills'
       end as filter_skills
 """

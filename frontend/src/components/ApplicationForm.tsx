@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import CvUpload from './CvUpload'
+import CvUploadPreview from './CvUploadPreview'
 import { CandidateBackLink, CandidatePageHeading } from './CandidatePageParts'
 import { CandidatePortalIcon } from './CandidatePortalLayout'
 import { applicationPath, candidatePages, vacancyPath } from './candidateRoutes'
@@ -22,15 +23,19 @@ type SubmissionState =
   | { kind: 'error'; message: string }
   | { kind: 'success'; applicationId: string }
 
+const aiNoticeVersion = '2026-12-27-v1'
+type VerifiedUpload = { uploadId: string; pageCount: number }
+
 const MAX_FILE_BYTES = 5 * 1024 * 1024
 const sessionExpired = 'Your session has expired. Please sign in again.'
 const vacancyClosed = 'Applications for this role have closed.'
 
 const uploadErrors: Record<number, string> = {
   401: sessionExpired,
+  408: 'The upload timed out. Please try again.',
   413: 'Your PDF must be 5 MiB or smaller.',
   415: 'Choose a valid PDF file.',
-  422: 'Choose a readable PDF that contains your CV.',
+  422: 'Choose a readable, unencrypted PDF without forms or active content.',
   503: 'Uploads are temporarily unavailable. Please try again.',
 }
 
@@ -84,12 +89,15 @@ async function uploadCv(url: string, accessToken: string, file: File) {
       result === null ||
       !('upload_id' in result) ||
       typeof result.upload_id !== 'string' ||
-      !result.upload_id
+      !result.upload_id ||
+      !('page_count' in result) ||
+      typeof result.page_count !== 'number' || !Number.isInteger(result.page_count) ||
+      result.page_count < 1 || result.page_count > 20
     ) {
       throw new Error('Unexpected upload response')
     }
 
-    return { kind: 'uploaded', uploadId: result.upload_id } as const
+    return { kind: 'uploaded', uploadId: result.upload_id, pageCount: result.page_count } as const
   } catch {
     return { kind: 'error', message: 'We could not confirm the upload. Please try again.' } as const
   }
@@ -131,7 +139,9 @@ export default function ApplicationForm({
   candidateName,
   onVacancyUnavailable,
 }: ApplicationFormProps) {
-  const [uploadId, setUploadId] = useState<string | null>(null)
+  const [upload, setUpload] = useState<VerifiedUpload | null>(null)
+  const [showPreview, setShowPreview] = useState(false)
+  const [preparingPreview, setPreparingPreview] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [submission, setSubmission] = useState<SubmissionState>({ kind: 'idle' })
 
@@ -140,6 +150,7 @@ export default function ApplicationForm({
   const submitting = useRef(false)
   const confirmation = useRef<HTMLDivElement>(null)
   const detailsHref = vacancyPath(vacancyId)
+  const vacancyUrl = '/api/vacancies/' + encodeURIComponent(vacancyId)
   const selectedFileError = file ? validateFile(file) : undefined
 
   useEffect(() => {
@@ -150,8 +161,34 @@ export default function ApplicationForm({
     if (submitting.current) return
 
     setFile(nextFile)
-    setUploadId(null)
+    setUpload(null)
+    setShowPreview(false)
     setSubmission({ kind: 'idle' })
+  }
+
+  async function openPreview() {
+    if (submitting.current || !file || selectedFileError) return
+    if (upload) {
+      setShowPreview(true)
+      return
+    }
+
+    submitting.current = true
+    setPreparingPreview(true)
+    setSubmission({ kind: 'idle' })
+    try {
+      const result = await uploadCv(vacancyUrl + '/cv-uploads', accessToken, file)
+      if (result.kind === 'uploaded') {
+        setUpload(result)
+        setShowPreview(true)
+      } else {
+        setSubmission(result)
+        if (result.kind === 'closed') onVacancyUnavailable?.()
+      }
+    } finally {
+      submitting.current = false
+      setPreparingPreview(false)
+    }
   }
 
   async function submitApplication(event: SubmitEvent<HTMLFormElement>) {
@@ -168,6 +205,8 @@ export default function ApplicationForm({
       phone_number: value('phone_number') || null,
       cover_letter: value('cover_letter') || null,
       linkedin_url: value('linkedin_url') || null,
+      ai_consent: value('ai_consent'),
+      ai_notice_version: aiNoticeVersion,
     }
 
     if (!formValues.first_name || !formValues.last_name || !formValues.email) {
@@ -186,8 +225,7 @@ export default function ApplicationForm({
     setSubmission({ kind: 'idle' })
 
     try {
-      const vacancyUrl = `/api/vacancies/${encodeURIComponent(vacancyId)}`
-      let currentUploadId = uploadId
+      let currentUploadId = upload?.uploadId
 
       if (!currentUploadId) {
         const upload = await uploadCv(`${vacancyUrl}/cv-uploads`, accessToken, file)
@@ -201,7 +239,7 @@ export default function ApplicationForm({
           return
         }
         currentUploadId = upload.uploadId
-        setUploadId(currentUploadId)
+        setUpload(upload)
       }
 
       const response = await fetch(
@@ -245,7 +283,8 @@ export default function ApplicationForm({
         }
 
         if (code === 'upload_unavailable') {
-          setUploadId(null)
+          setUpload(null)
+          setShowPreview(false)
         }
 
         setSubmission({ kind: 'error', message })
@@ -314,9 +353,20 @@ export default function ApplicationForm({
             const details = (event.target as HTMLElement).closest('details')
             if (details) details.open = true
           }}>
-          <fieldset className="candidate-page__form" disabled={isSubmitting}>
+          <fieldset className="candidate-page__form" disabled={isSubmitting || preparingPreview}>
             <legend className="sr-only">Application details</legend>
             <CvUpload file={file} onFileChange={handleFileChange} error={selectedFileError} />
+            {file && !selectedFileError && !showPreview && (
+              <div className="candidate-page__actions">
+                <button className="candidate-page__button" type="button" onClick={() => void openPreview()}>
+                  {preparingPreview ? 'Checking PDF...' : 'Preview selected CV'}
+                </button>
+              </div>
+            )}
+            {showPreview && upload && (
+              <CvUploadPreview key={upload.uploadId} path={vacancyUrl + '/cv-uploads/' + upload.uploadId}
+                pageCount={upload.pageCount} accessToken={accessToken} onClose={() => setShowPreview(false)} />
+            )}
             <div className="candidate-page__form-section candidate-page__stack">
               <h2>Contact details</h2>
               <div className="candidate-page__pair">
@@ -339,11 +389,15 @@ export default function ApplicationForm({
               </details>
             </div>
             <div className="candidate-page__form-section">
-              <div className="candidate-page__notice">
-                <strong>How AI is used in hiring</strong>
-                <p>AI helps the recruitment team extract CV details and compare them with role requirements.
-                  People review the evidence and make hiring decisions. {aiTransparencyContent.retention}</p>
-              </div>
+              <fieldset className="candidate-page__notice candidate-page__stack">
+                <legend>AI screening consent *</legend>
+                <p>If you allow AI processing for this application, HireWise can extract details from your CV
+                  and compare verified skills with the vacancy criteria to support shortlisting.
+                  If you decline, a recruiter will assess your CV manually. You can submit with either choice.
+                  Recruiters make the decisions. {aiTransparencyContent.retention}</p>
+                <label><input type="radio" name="ai_consent" value="accepted" required /> Allow AI processing</label>
+                <label><input type="radio" name="ai_consent" value="declined" required /> Decline AI processing</label>
+              </fieldset>
             </div>
             <div className="candidate-page__form-section candidate-page__stack">
               <p>By submitting, you confirm this is your CV and you have read how your information is used.</p>

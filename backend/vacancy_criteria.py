@@ -83,11 +83,21 @@ INSERT_VERSION_SQL = f"""
 """
 
 
+TOTAL_WEIGHT_BPS = 10_000
+PRIORITY_POINTS = {"must_have": 2, "nice_to_have": 1}
+
+
 class SkillChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     priority: Literal["must_have", "nice_to_have"]
+
+
+class WeightedSkill(SkillChoice):
+    weight_bps: Annotated[int, Field(strict=True, ge=0, le=TOTAL_WEIGHT_BPS)] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class DraftSkill(SkillChoice):
@@ -102,7 +112,7 @@ class GeneratedDraft(BaseModel):
     criteria: list[DraftSkill] = Field(max_length=16)
 
 
-class SavedSkill(SkillChoice):
+class SavedSkill(WeightedSkill):
     source_excerpt: Annotated[str, StringConstraints(max_length=240)]
 
 
@@ -145,14 +155,44 @@ class DraftVersionRequest(BaseModel):
     expected_revision: Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
 
 
-class DraftEdits(DraftVersionRequest):
-    criteria: list[SkillChoice] = Field(min_length=1, max_length=16)
+class DraftSkills(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    criteria: list[WeightedSkill] = Field(min_length=1, max_length=16)
 
     @field_validator("criteria")
     @classmethod
-    def validate_skill_names(cls, criteria: list[SkillChoice]) -> list[SkillChoice]:
+    def validate_skills(cls, criteria: list[WeightedSkill]) -> list[WeightedSkill]:
         validate_criteria_names(criteria)
+        validate_weights(criteria)
         return criteria
+
+
+class DraftEdits(DraftVersionRequest, DraftSkills):
+    pass
+
+
+def validate_weights(criteria: list[WeightedSkill]) -> None:
+    values = [skill.weight_bps for skill in criteria]
+    if all(value is None for value in values):
+        return  # Older clients may save priorities without specifying weights.
+    if any(value is None for value in values) or sum(value or 0 for value in values) != TOTAL_WEIGHT_BPS:
+        raise ValueError("Enter weights for every criterion that total 100.00%.")
+
+
+def criterion_weights(criteria: list[WeightedSkill]) -> list[int]:
+    """Allocate legacy priority ratios to whole basis points with stable ties."""
+    validate_weights(criteria)
+    if criteria[0].weight_bps is not None:
+        return [skill.weight_bps or 0 for skill in criteria]
+    points = [PRIORITY_POINTS[skill.priority] for skill in criteria]
+    total = sum(points)
+    shares = [divmod(point * TOTAL_WEIGHT_BPS, total) for point in points]
+    weights = [share for share, _ in shares]
+    remainder_order = sorted(range(len(shares)), key=lambda index: -shares[index][1])
+    for index in remainder_order[:TOTAL_WEIGHT_BPS - sum(weights)]:
+        weights[index] += 1
+    return weights
 
 
 def validate_criteria_names(criteria: list[SkillChoice]) -> None:
@@ -343,6 +383,25 @@ def draft_changed() -> HTTPException:
     )
 
 
+@router.post("/criteria-draft/manual", response_model=DraftResponse, status_code=201)
+def create_manual_criteria_draft(
+    vacancy_id: UUID, draft: DraftSkills, response: Response,
+    recruiter: Account = Depends(require_recruiter),
+) -> DraftResponse:
+    response.headers.update(PRIVATE_HEADERS)
+    with criteria_transaction() as connection:
+        description = read_assigned_description(connection, recruiter.id, vacancy_id, lock_for_approval=True)
+        criteria = Jsonb([
+            {**skill.model_dump(mode="json", exclude_none=True), "source_excerpt": ""}
+            for skill in draft.criteria
+        ])
+        key = criteria_key(vacancy_id, description)
+        row = connection.execute(INSERT_DRAFT_SQL, (*key, criteria, recruiter.id)).fetchone()
+        if row is None:
+            raise draft_changed()
+    return DraftResponse(status="drafted", draft=draft_from_row(row))
+
+
 @router.patch("/criteria-draft", response_model=DraftResponse)
 def edit_criteria_draft(
     vacancy_id: UUID,
@@ -368,7 +427,7 @@ def edit_criteria_draft(
         }
         revised_criteria = [
             {
-                **skill.model_dump(mode="json"),
+                **skill.model_dump(mode="json", exclude_none=True),
                 "source_excerpt": excerpts.get((normalized_text(skill.name), skill.priority), ""),
             }
             for skill in edits.criteria
@@ -452,6 +511,7 @@ def approve_criteria(
 
         try:
             validate_criteria_names(draft.criteria)
+            weights = criterion_weights(draft.criteria)
         except ValueError as error:
             raise HTTPException(
                 422, str(error), headers=PRIVATE_HEADERS
@@ -463,7 +523,10 @@ def approve_criteria(
             return state
 
         version = latest.version + 1 if latest else 1
-        snapshot = Jsonb([skill.model_dump(mode="json") for skill in draft.criteria])
+        snapshot = Jsonb([
+            {**skill.model_dump(mode="json"), "weight_bps": weight}
+            for skill, weight in zip(draft.criteria, weights, strict=True)
+        ])
         stored = connection.execute(
             INSERT_VERSION_SQL,
             (vacancy_id, version, draft.id, draft.revision, snapshot, recruiter.id),

@@ -10,9 +10,12 @@ from psycopg.errors import SerializationFailure
 from psycopg.types.json import Jsonb
 
 from account import Account
-from cv_match_scoring import SCORER_VERSION, score_cv_skills, supported_criteria
+from cv_match_scoring import (
+    SCORER_VERSION, WEIGHTED_SCORER_VERSION, score_cv_skills, supported_criteria,
+)
 from cv_profiles import PRIVATE_HEADERS, ExtractedCv, read_cv_source
 from cv_uploads import db_connection
+from screening_consent import ai_allowed
 from staff import require_recruiter
 from vacancy_criteria import (
     ASSIGNED_VACANCY_SQL,
@@ -48,7 +51,7 @@ INSERT_MATCH_SQL = """
 
 MatchKey = tuple[UUID, UUID, UUID, str]
 UnavailableStatus = Literal[
-    "profile_unavailable", "skills_review_required", "no_approved_criteria", "unsupported_criteria"
+    "manual_screening", "profile_unavailable", "skills_review_required", "no_approved_criteria", "unsupported_criteria"
 ]
 
 
@@ -60,15 +63,31 @@ class MatchInputs:
     criteria: dict[str, SavedSkill]
 
     def key(self, application_id: UUID) -> MatchKey:
-        return (application_id, self.cv_revision, self.approval.id, SCORER_VERSION)
+        return (application_id, self.cv_revision, self.approval.id, scorer_version(self.approval))
 
     def versions(self) -> dict:
         return {
             "cv_revision": self.cv_revision,
             "criteria_version_id": self.approval.id,
             "criteria_version": self.approval.version,
-            "scorer_version": SCORER_VERSION,
+            "scorer_version": scorer_version(self.approval),
         }
+
+
+def scorer_version(approval: CriteriaVersion) -> str:
+    return WEIGHTED_SCORER_VERSION if approval.criteria[0].weight_bps is not None else SCORER_VERSION
+
+
+def has_prior_score(connection, application_id: UUID, current_version_id: UUID | None) -> bool:
+    return connection.execute(
+        """
+        select exists (
+            select 1 from hirewise.application_cv_matches
+            where application_id = %s and criteria_version_id is distinct from %s
+        )
+        """,
+        (application_id, current_version_id),
+    ).fetchone()[0]
 
 
 @contextmanager
@@ -102,7 +121,9 @@ def read_match_inputs(
     if source is None:
         raise HTTPException(404, "Application not found.", headers=PRIVATE_HEADERS)
 
-    _, _, status, profile, _, cv_revision, _, skills_verified = source
+    _, _, status, profile, _, cv_revision, _, skills_verified, consent, _ = source
+    if not ai_allowed(consent):
+        return "manual_screening"
     if status != "parsed" or profile is None or cv_revision is None:
         return "profile_unavailable"
     if not skills_verified:
@@ -130,6 +151,9 @@ def load_match_score(
     with match_transaction() as connection:
         inputs = read_match_inputs(connection, recruiter_id, vacancy_id, application_id)
         if isinstance(inputs, str):
+            outdated = inputs == "no_approved_criteria" and has_prior_score(connection, application_id, None)
+            if outdated:
+                return {"status": "outdated", "can_calculate": False}
             return {"status": inputs}
 
         versions = inputs.versions()
@@ -137,6 +161,8 @@ def load_match_score(
         result = read_stored_match(connection, key)
         if result is None:
             if not calculate:
+                if has_prior_score(connection, application_id, inputs.approval.id):
+                    return {"status": "outdated", "can_calculate": True, **versions}
                 return {"status": "not_scored", **versions}
             skills = ExtractedCv.model_validate(inputs.profile).skills
             result = score_cv_skills(skills, inputs.criteria)

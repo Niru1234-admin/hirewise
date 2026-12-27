@@ -117,7 +117,10 @@ class CriteriaApprovalTests(unittest.TestCase):
         self.assertEqual(calls[3].args[0], INSERT_VERSION_SQL)
         vacancy_id, version, draft_id, revision, snapshot, approver = calls[3].args[1]
         self.assertEqual((vacancy_id, version, draft_id, revision), (VACANCY_ID, 1, DRAFT_ID, 2))
-        self.assertEqual(snapshot.obj, EDITED_SKILLS)
+        self.assertEqual(snapshot.obj, [
+            {**skill, "weight_bps": weight}
+            for skill, weight in zip(EDITED_SKILLS, [4000, 4000, 2000], strict=True)
+        ])
         self.assertEqual(approver, RECRUITER_ID)
 
     def test_first_approval_uses_generated_skills_when_there_are_no_edits(self):
@@ -127,7 +130,10 @@ class CriteriaApprovalTests(unittest.TestCase):
         response = self.approve(expected_revision=1)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["approval"]["criteria"], SKILLS)
-        self.assertEqual(self.connection.execute.call_args.args[1][4].obj, SKILLS)
+        self.assertEqual(self.connection.execute.call_args.args[1][4].obj, [
+            {**skill, "weight_bps": weight}
+            for skill, weight in zip(SKILLS, [4000, 4000, 2000], strict=True)
+        ])
 
     def test_retry_or_second_click_reuses_the_latest_version(self):
         self.query_results((DESCRIPTION,), EDITED_ROW, VERSION_ONE)

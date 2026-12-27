@@ -1,6 +1,6 @@
 export const aiTransparencyContent = {
     screening:
-    'When you apply, AI will help recruiters identify skills, qualifications, and experience in your CV. It will compare that evidence with the criteria a recruiter approved for this vacancy.',
+    'If you allow AI processing when you apply, AI can help recruiters extract skills, qualifications, and experience from your CV and compare verified skills with the approved vacancy criteria. If you decline, a recruiter reviews your application manually.',
 
     decisions:
     'A recruiter reviews your application and the supporting evidence. People decide who is shortlisted, interviewed and hired. AI is not used to make these decisions.',

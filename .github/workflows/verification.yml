@@ -24,6 +24,15 @@ jobs:
         options: >-
           --health-cmd pg_isready
           --health-interval 5s --health-timeout 5s --health-retries 12
+      clamav:
+        image: clamav/clamav@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+        env:
+          CLAMAV_NO_FRESHCLAMD: 'true'
+        ports:
+          - 3310/tcp
+        options: >-
+          --health-cmd clamdcheck.sh
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       PYTHON_DOTENV_DISABLED: '1'
       DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/unused
@@ -71,8 +80,11 @@ jobs:
           echo "INTERVIEW_TEST_DATABASE_URL=$INTERVIEW_TEST_DATABASE_URL" >> "$GITHUB_ENV"
       - name: Backend unit and PostgreSQL integration tests
         working-directory: backend
+        env:
+          HIREWISE_TEST_CLAMD_PORT: ${{ job.services.clamav.ports['3310'] }}
         shell: bash
         run: |
+          : "${HIREWISE_TEST_CLAMD_PORT:?ClamAV service port is required}"
           mkdir -p ../test-results
           python -m unittest discover -v 2>&1 | tee ../test-results/unittest.log
       - name: Install frontend dependencies

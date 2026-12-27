@@ -1,5 +1,7 @@
 export type ApplicantMatchStatus =
   | 'ready'
+  | 'manual_screening'
+  | 'outdated'
   | 'not_scored'
   | 'profile_unavailable'
   | 'skills_review_required'
@@ -17,6 +19,8 @@ export type ApplicantMatchFields = {
 
 const statusText: Record<ApplicantMatchStatus, string> = {
   ready: 'Score unavailable',
+  manual_screening: 'Manual screening',
+  outdated: 'Score outdated',
   not_scored: 'Not scored yet',
   profile_unavailable: 'CV profile unavailable',
   skills_review_required: 'CV skill verification needed',

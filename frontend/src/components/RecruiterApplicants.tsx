@@ -5,6 +5,7 @@ import ApplicantMatchScore, { type ApplicantMatchFields } from './ApplicantMatch
 import RecruiterInterviews from './RecruiterInterviews'
 import SubmittedCv from './SubmittedCv'
 import CvProfile from './CvProfile'
+import ManualScreening from './ManualScreening'
 import { StaffBack, StaffBadge, StaffHeading, StaffTable } from './StaffPortalLayout'
 
 type Vacancy = { id: string; title: string }
@@ -21,6 +22,7 @@ type ListedApplicant = Applicant & { cv_needs_review: boolean } & Partial<Applic
 type ApplicantDetail = Applicant & {
   vacancy_id: string
   vacancy_title: string
+  ai_consent: 'accepted' | 'declined' | null
 }
 
 type NextStage = 'screening' | 'shortlisted' | 'rejected'
@@ -231,7 +233,10 @@ function ApplicantStageDetail({
             : <div className="staff-split staff-panel">
             <div className="staff-split__main staff-workflow">
               {reviewingCv ? (
-                <CvProfile path={`${path}/cv-profile`} accessToken={accessToken} />
+                state.data.ai_consent === 'accepted'
+                  ? <CvProfile path={path + '/cv-profile'} accessToken={accessToken} />
+                  : <ManualScreening path={path + '/manual-screening'} accessToken={accessToken}
+                      declined={state.data.ai_consent === 'declined'} stage={state.data.status} />
               ) : (
                 <>
                   <h2>Application progress</h2>
@@ -444,7 +449,7 @@ function ApplicantListResults({
         {rankByMatch && <button type="button" className="staff-link" onClick={retry}>Refresh ranking</button>}
       </header>
       {rankByMatch && (
-        <p className="text-sm">Ordered by documented skill coverage. Recruiters assess suitability and make hiring decisions.</p>
+        <p className="text-sm">Ranks use documented skill coverage for shortlisting. Manual screening applications have no rank.</p>
       )}
       {visibleApplicants.length === 0 ? (
         <p role="status">{manualReviewOnly ? 'No matching applications need manual CV review.'

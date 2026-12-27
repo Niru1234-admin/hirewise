@@ -6,6 +6,7 @@ import uvicorn
 
 from interview_notifications import DeliveryError, deliver_one
 from interview_test_support import FakeEmailProvider, SchedulingFixture, isolated_database
+from screening_test_support import private_storage_stub, scanner_stub, seed_screening
 
 
 def main():
@@ -25,6 +26,7 @@ def main():
 
         with db_connection() as connection:
             fixture = SchedulingFixture(connection)
+            seed_screening(connection, fixture)
 
         @app.get("/__playwright/fixtures", include_in_schema=False)
         def test_fixtures():
@@ -41,7 +43,11 @@ def main():
             provider.failure = DeliveryError(retryable=False)
             return {"processed": deliver_one(provider)}
 
-        with patch.object(account.httpx, "get", side_effect=fixture.fake_auth):
+        with (
+            patch.object(account.httpx, "get", side_effect=fixture.fake_auth),
+            private_storage_stub(),
+            scanner_stub(),
+        ):
             uvicorn.run(app, host="127.0.0.1", port=8017, access_log=False)
 
 

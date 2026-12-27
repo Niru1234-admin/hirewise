@@ -27,6 +27,8 @@ class ApplicationVacancyGuardTests(unittest.TestCase):
             "last_name": "Fernando",
             "email": "maya.fernando@example.com",
             "upload_id": str(self.upload_id),
+            "ai_consent": "declined",
+            "ai_notice_version": "2026-12-27-v1",
         }
 
     def submit_with_database_rows(self, rows):
@@ -65,7 +67,7 @@ class ApplicationVacancyGuardTests(unittest.TestCase):
             [
                 (self.vacancy_id,),  # Vacancy exists.
                 (1,),  # It is visible in the public vacancy view.
-                (None,),  # The candidate's upload is valid and unconsumed.
+                (None, True),  # The candidate's upload is valid and unconsumed.
                 None,  # It is no longer open.
             ]
         )

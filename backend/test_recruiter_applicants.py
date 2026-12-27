@@ -114,7 +114,7 @@ class RecruiterApplicantsTests(unittest.TestCase):
             (1,),
             (
                 APPLICATION_ID, "Demo Candidate", submitted_at,
-                "screening", VACANCY_ID, "Demo role",
+                "screening", VACANCY_ID, "Demo role", None,
             ),
         ]
 
@@ -262,7 +262,7 @@ class RecruiterApplicantsTests(unittest.TestCase):
         self.sign_in(RECRUITER_ID, is_recruiter=True)
         self.execute.return_value.fetchone.side_effect = [
             (1,),
-            ("fictional/submitted-cv.pdf",),
+            ("fictional/submitted-cv.pdf", None),
         ]
         pdf = b"%PDF-1.7\nfictional test bytes"
 
@@ -277,7 +277,7 @@ class RecruiterApplicantsTests(unittest.TestCase):
             self.execute.call_args.args[1],
             (RECRUITER_ID, VACANCY_ID, APPLICATION_ID),
         )
-        read_pdf.assert_called_once_with("fictional/submitted-cv.pdf")
+        read_pdf.assert_called_once_with("fictional/submitted-cv.pdf", None)
 
     def test_unavailable_application_cv_never_reaches_storage(self):
         self.sign_in(RECRUITER_ID, is_recruiter=True)

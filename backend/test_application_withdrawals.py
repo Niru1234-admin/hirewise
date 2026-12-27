@@ -137,9 +137,9 @@ class WithdrawalRecruiterTests(unittest.TestCase):
 
     def test_withdrawn_application_with_saved_score_is_unranked(self):
         self.execute_result.fetchall.return_value = [
-            (APPLICATION, "Synthetic Withdrawn", SUBMITTED_AT + timedelta(minutes=1), "withdrawn", False, True, True, 100),
-            (UUID(int=101), "Synthetic Active", SUBMITTED_AT, "screening", False, True, True, 83),
-            (UUID(int=102), "Synthetic Zero", SUBMITTED_AT, "submitted", False, True, True, 0),
+            (APPLICATION, "Synthetic Withdrawn", SUBMITTED_AT + timedelta(minutes=1), "withdrawn", False, True, True, 100, "accepted", False),
+            (UUID(int=101), "Synthetic Active", SUBMITTED_AT, "screening", False, True, True, 83, "accepted", False),
+            (UUID(int=102), "Synthetic Zero", SUBMITTED_AT, "submitted", False, True, True, 0, "accepted", False),
         ]
         response = self.client.get(f"{VACANCY_URL}/ranked-applicants")
 
@@ -155,8 +155,8 @@ class WithdrawalRecruiterTests(unittest.TestCase):
     def test_withdrawn_filter_works_without_a_profile_or_approval(self):
         self.approval.return_value = None
         self.execute_result.fetchall.return_value = [
-            (APPLICATION, "Synthetic Withdrawn", SUBMITTED_AT, "withdrawn", False, False, False, None),
-            (UUID(int=101), "Synthetic Active", SUBMITTED_AT, "screening", False, True, False, None),
+            (APPLICATION, "Synthetic Withdrawn", SUBMITTED_AT, "withdrawn", False, False, False, None, "accepted", False),
+            (UUID(int=101), "Synthetic Active", SUBMITTED_AT, "screening", False, True, False, None, "accepted", False),
         ]
         response = self.client.get(f"{VACANCY_URL}/ranked-applicants", params={"stage": "withdrawn"})
 
