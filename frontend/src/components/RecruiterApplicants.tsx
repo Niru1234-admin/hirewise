@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode, RefObject } from 'react'
 import ApplicantFiltersForm from './ApplicantFiltersForm'
 import ApplicantMatchScore, { type ApplicantMatchFields } from './ApplicantMatchScore'
+import RecruiterInterviews from './RecruiterInterviews'
 import SubmittedCv from './SubmittedCv'
 import CvProfile from './CvProfile'
 import { StaffBack, StaffBadge, StaffHeading, StaffTable } from './StaffPortalLayout'
@@ -125,7 +126,7 @@ function ApplicantStageDetail({
   const { state, retry, setState } = useRecruiterData<ApplicantDetail>(path, accessToken)
   const heading = useRef<HTMLDivElement>(null)
   const confirmation = useRef<HTMLDialogElement>(null)
-  const [panel, setPanel] = useState(initialPanel)
+  const [panel, setPanel] = useState<'cv' | 'stage' | 'interviews'>(initialPanel)
   const pendingSave = useRef<AbortController | null>(null)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -216,15 +217,18 @@ function ApplicantStageDetail({
         <>
           <StaffHeading title={state.data.candidate_name}
             description={`${state.data.vacancy_title} · Application submitted ${submissionDate.format(new Date(state.data.submitted_at))}`} />
-          {!withdrawn && <nav className="staff-tabs" aria-label="Application detail">
-            <button type="button" aria-current={panel === 'cv' ? 'page' : undefined} disabled={saving}
-              onClick={() => setPanel('cv')}>CV review</button>
-            <button type="button" aria-current={panel === 'stage' ? 'page' : undefined} disabled={saving}
-              onClick={() => setPanel('stage')}>Application progress</button>
-          </nav>}
+          <nav className="staff-tabs" aria-label="Application detail">
+            {!withdrawn && <button type="button" aria-current={panel === 'cv' ? 'page' : undefined} disabled={saving}
+              onClick={() => setPanel('cv')}>CV review</button>}
+            <button type="button" aria-current={panel === 'stage' || (withdrawn && panel === 'cv') ? 'page' : undefined}
+              disabled={saving} onClick={() => setPanel('stage')}>Application progress</button>
+            <button type="button" aria-current={panel === 'interviews' ? 'page' : undefined} disabled={saving}
+              onClick={() => setPanel('interviews')}>Interviews</button>
+          </nav>
           {saveError && <p className="staff-feedback staff-feedback--error" role="alert">{saveError}</p>}
           {notice && <p className="staff-feedback" role="status">{notice}</p>}
-          <div className="staff-split staff-panel">
+          {panel === 'interviews' ? <RecruiterInterviews path={path + '/interviews'} accessToken={accessToken} />
+            : <div className="staff-split staff-panel">
             <div className="staff-split__main staff-workflow">
               {reviewingCv ? (
                 <CvProfile path={`${path}/cv-profile`} accessToken={accessToken} />
@@ -292,7 +296,7 @@ function ApplicantStageDetail({
                   : <button type="button" className="staff-button" onClick={() => setPanel('cv')}>Review CV evidence</button>}
               </>}
             </aside>
-          </div>
+          </div>}
         </>
       )}
     </div>

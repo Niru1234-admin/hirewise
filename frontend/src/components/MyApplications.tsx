@@ -4,6 +4,7 @@ import { CandidatePortalIcon } from './CandidatePortalLayout'
 import { CandidateStatusBadge } from './CandidateStatusBadge'
 import { applicationPath, candidatePages } from './candidateRoutes'
 import { useCandidateResource } from './useCandidateResource'
+import { CandidateInterviews, type Interview } from './InterviewDetails'
 import WithdrawApplicationAction from './WithdrawApplicationAction'
 
 type ApplicationSummary = {
@@ -40,6 +41,11 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
   retry: () => void
   onWithdrawn: () => void
 }) {
+  const invitations = useCandidateResource<Interview[]>(
+    '/api/me/applications/' + encodeURIComponent(application.application_id) + '/interviews', accessToken,
+  )
+  const hasInvitation = invitations.state.kind === 'ready'
+    && invitations.state.data.some(interview => interview.status === 'invited')
   const pendingWithdrawals = useRef(new Set<string>())
   const outcome = useRef<HTMLParagraphElement>(null)
   const status = application.status
@@ -69,6 +75,7 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
           </ol>
         </section>
         <div className="candidate-page__stack">
+          <CandidateInterviews resource={invitations} />
           <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__next">
             <div className="candidate-page__next-intro">
               <h2>Next step</h2>
@@ -81,6 +88,7 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
                 </>
                 : status === 'rejected'
                   ? <p>This application is no longer being considered.</p>
+                  : hasInvitation ? <p>Review the arrangements in your interview invitation.</p>
                   : status && labels.has(status) ? <>
                     <strong>Await the next update</strong>
                     <p>No action is needed right now.</p>
@@ -88,7 +96,10 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
             </div>
             <WithdrawApplicationAction applicationId={application.application_id} vacancyTitle={application.vacancy_title}
               status={status} accessToken={accessToken} pendingWithdrawals={pendingWithdrawals}
-              onWithdrawn={onWithdrawn} onReload={retry} />
+              onWithdrawn={() => {
+                onWithdrawn()
+                invitations.retry()
+              }} onReload={retry} />
           </section>
           <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__submitted-cv">
             <h2>Submitted CV</h2>

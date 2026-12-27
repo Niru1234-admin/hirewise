@@ -4,8 +4,10 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import time
+import zlib
 from io import BytesIO
 from threading import Lock
 from typing import Literal
@@ -83,6 +85,27 @@ def read_cv_page_count(pdf: bytes) -> int:
     return len(_open_pdf(pdf).pages)
 
 
+def _encode_rgb_png(width: int, height: int, pixels: memoryview) -> bytes:
+    """Encode packed, top-down RGB rows as a lossless PNG for Tesseract."""
+    row_size = width * 3
+    compressor = zlib.compressobj(level=1)
+    compressed = bytearray()
+    for offset in range(0, height * row_size, row_size):
+        compressed.extend(compressor.compress(b"\x00"))  # PNG filter 0
+        compressed.extend(compressor.compress(pixels[offset:offset + row_size]))
+    compressed.extend(compressor.flush())
+
+    png = BytesIO()
+    png.write(b"\x89PNG\r\n\x1a\n")
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    for kind, data in ((b"IHDR", header), (b"IDAT", compressed), (b"IEND", b"")):
+        png.write(struct.pack(">I", len(data)))
+        png.write(kind)
+        png.write(data)
+        png.write(struct.pack(">I", zlib.crc32(data, zlib.crc32(kind))))
+    return png.getvalue()
+
+
 def _render_pdf_page(pdf: bytes, page_number: int) -> bytes:
     try:
         import pypdfium2 as pdfium
@@ -104,20 +127,20 @@ def _render_pdf_page(pdf: bytes, page_number: int) -> bytes:
                         math.sqrt(MAX_OCR_PIXELS / (width * height)) * 0.98,
                         MAX_OCR_DIMENSION / max(width, height) * 0.98,
                     )
-                    bitmap = page.render(scale=scale)
+                    bitmap = page.render(
+                        scale=scale,
+                        force_bitmap_format=pdfium.raw.FPDFBitmap_BGR,
+                        rev_byteorder=True,
+                    )
                     try:
-                        image = bitmap.to_pil()
-                        try:
-                            if (
-                                image.width * image.height > MAX_OCR_PIXELS
-                                or max(image.size) > MAX_OCR_DIMENSION
-                            ):
-                                raise CvNeedsReview("limits_exceeded")
-                            buffer = BytesIO()
-                            image.save(buffer, format="PNG")
-                            return buffer.getvalue()
-                        finally:
-                            image.close()
+                        if (
+                            bitmap.width * bitmap.height > MAX_OCR_PIXELS
+                            or max(bitmap.width, bitmap.height) > MAX_OCR_DIMENSION
+                        ):
+                            raise CvNeedsReview("limits_exceeded")
+                        # PDFium's native bitmap packs the RGB rows.
+                        pixels = memoryview(bitmap.buffer).cast("B")
+                        return _encode_rgb_png(bitmap.width, bitmap.height, pixels)
                     finally:
                         bitmap.close()
                 finally:
