@@ -2,10 +2,11 @@ from typing import Literal, TypedDict
 
 from cv_profiles import ExtractedItem
 from skill_matching import canonical_skill_key, recorded_skill_keys, valid_skill_label
-from vacancy_criteria import SavedSkill
+from vacancy_criteria import PRIORITY_POINTS, TOTAL_WEIGHT_BPS, SavedSkill
 
 SCORER_VERSION = "evidence-skills-v2"
-WEIGHTS = {"must_have": 2, "nice_to_have": 1}
+WEIGHTED_SCORER_VERSION = "vacancy-weights-v1"
+WEIGHTS = PRIORITY_POINTS
 
 
 class SkillEvidence(TypedDict):
@@ -16,7 +17,7 @@ class SkillEvidence(TypedDict):
 
 
 class ScoreResult(TypedDict):
-    score: int
+    score: int | float
     matched_weight: int
     total_weight: int
     evidence: list[SkillEvidence]
@@ -46,7 +47,7 @@ def score_cv_skills(
     total_weight = 0
     for key, criterion in criteria.items():
         pages = sorted(skill_pages.get(key, ()))
-        weight = WEIGHTS[criterion.priority]
+        weight = criterion.weight_bps if criterion.weight_bps is not None else WEIGHTS[criterion.priority]
         total_weight += weight
         if pages:
             matched_weight += weight
@@ -58,7 +59,7 @@ def score_cv_skills(
         })
 
     return {
-        "score": round(100 * matched_weight / total_weight),
+        "score": matched_weight / 100 if total_weight == TOTAL_WEIGHT_BPS else round(100 * matched_weight / total_weight),
         "matched_weight": matched_weight,
         "total_weight": total_weight,
         "evidence": evidence,

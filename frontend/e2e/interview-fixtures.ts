@@ -1,6 +1,6 @@
 import { test as base, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 
-type Role = 'recruiter' | 'candidate' | 'interviewer' | 'other-interviewer' | 'other'
+type Role = 'recruiter' | 'candidate' | 'interviewer' | 'other-interviewer' | 'other' | 'screening-accept' | 'screening-decline'
 type Seed = { users: Record<Role, string>; applicationId: string; vacancyId: string; starts: string }
 type RoleSession = (role: Role) => Promise<Page>
 

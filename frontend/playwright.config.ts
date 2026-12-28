@@ -3,15 +3,16 @@ import { defineConfig, devices } from '@playwright/test'
 const baseURL = 'http://127.0.0.1:4177'
 const python = process.env.PLAYWRIGHT_PYTHON ?? 'python'
 const chromiumChannel = process.env.PLAYWRIGHT_CHROMIUM_CHANNEL
+const evidenceDir = process.env.HIREWISE_E2E_EVIDENCE_DIR
 
 export default defineConfig({
   testDir: './e2e',
   workers: 1,
-  outputDir: 'test-results/artifacts',
+  outputDir: evidenceDir ? evidenceDir + '/artifacts' : 'test-results/artifacts',
   reporter: [
     ['list'],
-    ['html', { outputFolder: 'playwright-report', open: 'never' }],
-    ['junit', { outputFile: 'test-results/junit.xml' }],
+    ['html', { outputFolder: evidenceDir ? evidenceDir + '/html' : 'playwright-report', open: 'never' }],
+    ['junit', { outputFile: evidenceDir ? evidenceDir + '/junit.xml' : 'test-results/junit.xml' }],
   ],
   timeout: 90_000,
   use: { baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure' },

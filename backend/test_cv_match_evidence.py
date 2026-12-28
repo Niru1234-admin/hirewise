@@ -80,7 +80,7 @@ class MatchEvidenceTests(unittest.TestCase):
         if statement == "set transaction isolation level repeatable read":
             return None
         if "left join hirewise.application_cv_profiles" in statement:
-            row = self.source if params == (RECRUITER, VACANCY, APPLICATION) else None
+            row = (*self.source, "accepted", None) if params == (RECRUITER, VACANCY, APPLICATION) else None
         elif statement == ASSIGNED_VACANCY_SQL:
             self.assertEqual(params, (RECRUITER, VACANCY))
             row = (DESCRIPTION,)

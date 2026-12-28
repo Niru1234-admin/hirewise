@@ -15,7 +15,7 @@ TEST_DATABASE = "hirewise_sprint2_test"
 
 
 @contextmanager
-def isolated_database(dsn):
+def isolated_database(dsn, *, through: int | None = None):
     options = conninfo_to_dict(dsn)
     if (
         options.get("host") not in ("127.0.0.1", "::1", "localhost")
@@ -43,6 +43,8 @@ def isolated_database(dsn):
                     create table auth.users (id uuid primary key, email text);
                 """)
                 for migration in sorted((ROOT / "supabase" / "migrations").glob("*.sql")):
+                    if through is not None and int(migration.name.split("_", 1)[0]) > through:
+                        break
                     if migration.name.startswith("022_"):
                         connection.execute("""
                             grant usage on schema hirewise to anon, authenticated;

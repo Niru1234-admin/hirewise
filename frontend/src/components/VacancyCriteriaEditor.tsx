@@ -2,13 +2,13 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 type Priority = 'must_have' | 'nice_to_have'
 type SkillChoice = { name: string; priority: Priority }
-type EditorRow = SkillChoice & { id: number }
+type EditorRow = SkillChoice & { id: number; weight: string }
 
 export type CriteriaDraft = {
   id: string
   revision?: number
   edited?: boolean
-  criteria: (SkillChoice & { source_excerpt: string })[]
+  criteria: (SkillChoice & { source_excerpt: string; weight_bps?: number | null })[]
 }
 
 export type RevisionedCriteriaDraft = CriteriaDraft & { revision: number }
@@ -30,6 +30,26 @@ const saveErrors: Partial<Record<number, string>> = {
 }
 const defaultSaveError = 'Could not save the draft. Try again.'
 
+function initialWeights(criteria: CriteriaDraft['criteria']) {
+  if (criteria.every(skill => skill.weight_bps != null)) {
+    return criteria.map(skill => skill.weight_bps ?? 0)
+  }
+  const points = criteria.map(skill => skill.priority === 'must_have' ? 2 : 1)
+  const total = points.reduce((sum, value) => sum + value, 0)
+  const weights = points.map(value => Math.floor(value * 10000 / total))
+  const remaining = 10000 - weights.reduce((sum, value) => sum + value, 0)
+  const order = points.map((value, index) => ({ index, remainder: (value * 10000) % total }))
+    .sort((left, right) => right.remainder - left.remainder)
+  for (const { index } of order.slice(0, remaining)) weights[index] += 1
+  return weights
+}
+
+function readWeight(value: string): number {
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value)) return NaN
+  const [whole, decimals = ''] = value.split('.')
+  return Number(whole) * 100 + Number(decimals.padEnd(2, '0'))
+}
+
 function normalizedName(name: string) {
   return name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 }
@@ -42,7 +62,7 @@ export default function VacancyCriteriaEditor({
   onCancel,
   onReload,
 }: {
-  draft: RevisionedCriteriaDraft
+  draft: RevisionedCriteriaDraft | null
   path: string
   accessToken: string
   onSave: (draft: CriteriaDraft) => void
@@ -53,14 +73,17 @@ export default function VacancyCriteriaEditor({
   const heading = useRef<HTMLHeadingElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const activeSave = useRef<AbortController | null>(null)
-  const [target] = useState(() => ({ draft_id: draft.id, expected_revision: draft.revision }))
-  const [rows, setRows] = useState<EditorRow[]>(() =>
-    draft.criteria.map(({ name, priority }, id) => ({ id, name, priority })),
-  )
-  const nextId = useRef(draft.criteria.length)
+  const [target] = useState(() => draft && ({ draft_id: draft.id, expected_revision: draft.revision }))
+  const [rows, setRows] = useState<EditorRow[]>(() => {
+    if (!draft) return [{ id: 0, name: '', priority: 'must_have', weight: '100.00' }]
+    const weights = initialWeights(draft.criteria)
+    return draft.criteria.map(({ name, priority }, id) => ({ id, name, priority, weight: (weights[id] / 100).toFixed(2) }))
+  })
+  const nextId = useRef(draft?.criteria.length ?? 1)
   const rowToFocus = useRef<number | 'add' | null>(null)
   const [state, setState] = useState<SaveState>({ kind: 'ready' })
   const saving = state.kind === 'saving'
+  const weightTotal = rows.reduce((total, row) => total + readWeight(row.weight), 0)
 
   useEffect(() => {
     heading.current?.focus()
@@ -74,7 +97,7 @@ export default function VacancyCriteriaEditor({
     else if (row !== null) document.getElementById(headingId + '-skill-' + row)?.focus()
   }, [headingId, rows])
 
-  function updateRow(id: number, change: Partial<SkillChoice>) {
+  function updateRow(id: number, change: Partial<Omit<EditorRow, 'id'>>) {
     setRows(current => current.map(row => row.id === id ? { ...row, ...change } : row))
     if (state.kind === 'error') setState({ kind: 'ready' })
   }
@@ -83,7 +106,7 @@ export default function VacancyCriteriaEditor({
     if (rows.length >= maxSkills) return
     const id = nextId.current++
     rowToFocus.current = id
-    setRows(current => [...current, { id, name: '', priority: 'nice_to_have' }])
+    setRows(current => [...current, { id, name: '', priority: 'nice_to_have', weight: '0.00' }])
     if (state.kind === 'error') setState({ kind: 'ready' })
   }
 
@@ -97,7 +120,13 @@ export default function VacancyCriteriaEditor({
     event.preventDefault()
     if (activeSave.current || state.kind === 'conflict') return
 
-    const criteria = rows.map(({ name, priority }) => ({ name: name.trim(), priority }))
+    if (weightTotal !== 10000) {
+      setState({ kind: 'error', message: 'Enter non-negative weights with up to two decimal places totaling 100.00%.' })
+      return
+    }
+    const criteria = rows.map(({ name, priority, weight }) => ({
+      name: name.trim(), priority, weight_bps: readWeight(weight),
+    }))
     if (criteria.some(({ name }) => [...name].length > maxNameLength)) {
       setState({ kind: 'error', message: 'Keep skill names to 80 characters or fewer.' })
       return
@@ -116,8 +145,8 @@ export default function VacancyCriteriaEditor({
     activeSave.current = controller
     setState({ kind: 'saving' })
     try {
-      const response = await fetch(path, {
-        method: 'PATCH',
+      const response = await fetch(target ? path : path + '/manual', {
+        method: target ? 'PATCH' : 'POST',
         headers: {
           Authorization: 'Bearer ' + accessToken,
           'Content-Type': 'application/json',
@@ -151,9 +180,9 @@ export default function VacancyCriteriaEditor({
 
   return (
     <form aria-labelledby={headingId} onSubmit={save} className="space-y-3">
-      <h4 id={headingId} ref={heading} tabIndex={-1} className="font-medium">Edit draft</h4>
+      <h4 id={headingId} ref={heading} tabIndex={-1} className="font-medium">{target ? 'Edit draft' : 'Create criteria manually'}</h4>
       <p className="text-sm">
-        Enter one job-related skill per row. Equivalent names such as Kubernetes and K8s count as one skill.
+        Enter one job-related skill per row. Weights must total 100.00%. Equivalent names such as Kubernetes and K8s count as one skill.
       </p>
       <fieldset disabled={saving} className="min-w-0 space-y-3">
         <legend className="sr-only">Screening skills</legend>
@@ -184,6 +213,11 @@ export default function VacancyCriteriaEditor({
                 <option value="nice_to_have">Nice-to-have</option>
               </select>
             </label>
+            <label className="min-w-0 text-sm">
+              Weight (%)<span className="sr-only"> for skill {index + 1}</span>
+              <input type="text" inputMode="decimal" required className={inputClass}
+                value={row.weight} onChange={event => updateRow(row.id, { weight: event.target.value })} />
+            </label>
             <button
               type="button"
               className={buttonClass}
@@ -204,6 +238,7 @@ export default function VacancyCriteriaEditor({
           Add skill
         </button>
       </fieldset>
+      <p className="text-sm" aria-live="polite">Total weight {Number.isFinite(weightTotal) ? (weightTotal / 100).toFixed(2) + '%' : 'unavailable'}</p>
       {rows.length === 0 && <p role="status" className="text-sm">Add at least one skill to save the draft.</p>}
       {(state.kind === 'error' || state.kind === 'conflict') && <p role="alert">{state.message}</p>}
       <div className="flex flex-wrap gap-2">

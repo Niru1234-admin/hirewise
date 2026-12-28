@@ -138,13 +138,13 @@ export default function VacancyCriteriaDraft({
   const result = view.kind === 'ready' ? view.result : null
   const draft = result?.status === 'drafted' ? result.draft : null
   const editableDraft = hasRevision(draft) ? draft : null
-  const showEditor = editableDraft !== null && editing
+  const showEditor = editing
 
   return (
     <section aria-labelledby={titleId} className="staff-workflow-card min-w-0 space-y-3">
       <h3 id={titleId} className="font-semibold">Draft screening criteria</h3>
 
-      {result?.status === 'not_started' && <p>Generate a draft from the job description, then review it before approving.</p>}
+      {result?.status === 'not_started' && <p>Create criteria manually or generate a draft from the job description.</p>}
       {view.kind === 'loading' && (
         <p role="status">
           {view.method === 'POST' ? 'Drafting skills…' : 'Loading criteria draft…'}
@@ -169,6 +169,11 @@ export default function VacancyCriteriaDraft({
           Generate draft
         </button>
       )}
+      {!draft && !showEditor && (view.kind === 'ready' || (view.kind === 'error' && view.method === 'POST')) && (
+        <button type="button" className={buttonClass} onClick={() => setEditing(true)}>
+          Create criteria manually
+        </button>
+      )}
       {showEditor && (
         <VacancyCriteriaEditor
           draft={editableDraft}
@@ -182,7 +187,7 @@ export default function VacancyCriteriaDraft({
       {draft && !showEditor && (
         <>
           <p role="status" className="text-sm">
-            {showSaved ? 'Draft changes saved.' : draft.edited ? 'Recruiter-edited draft.' : 'AI-drafted skills for review.'}
+            {showSaved ? 'Draft changes saved.' : draft.edited ? 'Recruiter-edited draft.' : 'Draft skills for review.'}
             {editableDraft && ` Revision ${editableDraft.revision}.`}
           </p>
           <div className="staff-criteria-groups">
@@ -197,7 +202,9 @@ export default function VacancyCriteriaDraft({
                     <ul className="text-sm">
                       {skills.map(skill => (
                         <li key={skill.name} className="[overflow-wrap:anywhere]">
-                          <p className="font-medium">{skill.name}</p>
+                          <p className="font-medium">{skill.name}
+                            {skill.weight_bps != null && ' (' + (skill.weight_bps / 100).toFixed(2) + '%)'}
+                          </p>
                           {skill.source_excerpt.trim() &&
                             skill.source_excerpt.trim().toLowerCase() !== skill.name.trim().toLowerCase() && (
                               <details><summary>View source</summary><p>{skill.source_excerpt}</p></details>

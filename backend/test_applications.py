@@ -17,6 +17,8 @@ APPLICATION_DATA = {
     "last_name": "Candidate",
     "email": "candidate@example.com",
     "upload_id": str(UPLOAD_ID),
+    "ai_consent": "accepted",
+    "ai_notice_version": "2026-12-27-v1",
 }
 
 

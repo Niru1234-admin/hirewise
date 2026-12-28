@@ -9,8 +9,8 @@ from account import Account
 from applicant_filters import (
     ApplicantFilters, CURRENT_CV_SKILLS_COLUMN, CV_NEEDS_REVIEW, read_applicant_filters,
 )
-from cv_match_scores import match_transaction, read_approved_criteria
-from cv_match_scoring import SCORER_VERSION, supported_criteria
+from cv_match_scores import match_transaction, read_approved_criteria, scorer_version
+from cv_match_scoring import SCORER_VERSION, WEIGHTED_SCORER_VERSION, supported_criteria
 from cv_profiles import PRIVATE_HEADERS
 from staff import VacancyApplicantListItem, require_recruiter
 
@@ -30,7 +30,15 @@ RANKED_APPLICANTS_SQL_TEMPLATE = """
                and profile.revision is not null
            ) is true as profile_ready,
            score.application_id is not null as has_score,
-           score.result -> 'score' as score_percent
+           score.result -> 'score' as score_percent,
+           application.ai_consent,
+           case when application.ai_consent = 'accepted' and score.application_id is null then
+               exists (
+                   select 1 from hirewise.application_cv_matches as prior
+                   where prior.application_id = application.id
+                     and prior.criteria_version_id is distinct from %s::uuid
+               )
+           else false end as has_prior_score
            {skill_column}
     from hirewise.applications as application
     left join hirewise.cv_uploads as upload on upload.id = application.upload_id
@@ -54,6 +62,8 @@ READ_RANKED_APPLICANTS_WITH_SKILLS_SQL = RANKED_APPLICANTS_SQL_TEMPLATE.format(
 
 MatchStatus = Literal[
     "ready",
+    "manual_screening",
+    "outdated",
     "not_scored",
     "profile_unavailable",
     "skills_review_required",
@@ -66,7 +76,7 @@ MatchStatus = Literal[
 
 class RankedApplicant(VacancyApplicantListItem):
     match_status: MatchStatus
-    match_score: int | None = None
+    match_score: int | float | None = None
     match_rank: int | None = None
     criteria_version: int | None = None
 
@@ -87,20 +97,29 @@ def load_ranked_applicants(
 
         usable_approval = approval if blocked is None else None
         query = READ_RANKED_APPLICANTS_WITH_SKILLS_SQL if filters.skill else READ_RANKED_APPLICANTS_SQL
+        version = scorer_version(usable_approval) if usable_approval else SCORER_VERSION
         rows = connection.execute(
             query,
-            (usable_approval.id if usable_approval else None, SCORER_VERSION, vacancy_id),
+            (usable_approval.id if usable_approval else None,
+             usable_approval.id if usable_approval else None,
+             version, vacancy_id),
         ).fetchall()
 
     applicants = []
     visible_ids = set()
-    for application_id, name, submitted_at, stage, needs_review, profile_ready, has_score, score, *skill_data in rows:
+    for row in rows:
+        (application_id, name, submitted_at, stage, needs_review, profile_ready,
+         has_score, score, consent, has_prior_score, *skill_data) = row
         cv_skills = skill_data[0] if skill_data else None
         if filters.matches(name, stage, cv_skills):
             visible_ids.add(application_id)
 
         if stage == "withdrawn":
             match_status = "withdrawn"
+        elif consent != "accepted":
+            match_status = "manual_screening"
+        elif has_prior_score:
+            match_status = "outdated"
         elif not profile_ready:
             match_status = "profile_unavailable"
         elif needs_review:
@@ -109,7 +128,7 @@ def load_ranked_applicants(
             match_status = blocked
         elif not has_score:
             match_status = "not_scored"
-        elif type(score) is int and 0 <= score <= 100:
+        elif (type(score) is int or (version == WEIGHTED_SCORER_VERSION and type(score) is float)) and 0 <= score <= 100:
             match_status = "ready"
         else:
             match_status = "score_unavailable"
@@ -122,7 +141,7 @@ def load_ranked_applicants(
             cv_needs_review=needs_review,
             match_status=match_status,
             match_score=score if match_status == "ready" else None,
-            criteria_version=usable_approval.version if usable_approval and stage != "withdrawn" else None,
+            criteria_version=usable_approval.version if usable_approval and stage != "withdrawn" and consent == "accepted" else None,
         ))
 
     # A stable sort keeps the database's submission time and ID order for ties.

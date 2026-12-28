@@ -19,6 +19,7 @@ from application_withdrawals import router as application_withdrawals_router
 from account import get_my_account
 from account import router as account_router
 
+from manual_screening import router as manual_screening_router
 from staff import router as staff_router
 from staff_role_access import router as staff_role_access_router
 from staff_account_admin import router as staff_account_admin_router
@@ -41,6 +42,7 @@ app.include_router(applications_router)
 app.include_router(application_withdrawals_router)
 app.include_router(account_router)
 app.include_router(staff_router)
+app.include_router(manual_screening_router)
 app.include_router(staff_role_access_router)
 app.include_router(staff_account_admin_router)
 app.include_router(cv_profile_router)

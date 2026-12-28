@@ -12,7 +12,8 @@ type MatchResult =
       total_weight: number
     })
   | { status: 'not_scored'; cv_revision: string }
-  | { status: 'profile_unavailable' | 'skills_review_required' | 'no_approved_criteria' | 'unsupported_criteria' }
+  | { status: 'outdated'; can_calculate: boolean; cv_revision?: string }
+  | { status: 'profile_unavailable' | 'skills_review_required' | 'manual_screening' | 'no_approved_criteria' | 'unsupported_criteria' }
 
 type ViewState =
   | { kind: 'pending'; method: Method }
@@ -21,6 +22,7 @@ type ViewState =
   | { kind: 'loaded'; result: MatchResult }
 
 const messages = {
+  manual_screening: 'This application requires manual screening.',
   profile_unavailable: 'A parsed CV profile is required before scoring.',
   skills_review_required: 'Review and confirm the recorded CV skills before calculating coverage.',
   no_approved_criteria: 'Approve the vacancy criteria before calculating a score.',
@@ -60,7 +62,7 @@ export default function CvMatchScore({
       const result: MatchResult = await response.json()
       if (controller.signal.aborted) return
 
-      if ('cv_revision' in result && result.cv_revision !== revision) {
+      if ('cv_revision' in result && result.cv_revision && result.cv_revision !== revision) {
         setState({ kind: 'stale' })
       } else {
         setState({ kind: 'loaded', result })
@@ -120,9 +122,10 @@ export default function CvMatchScore({
               <strong>{state.result.score}%</strong> documented skill coverage
             </p>
             <p className="text-sm">
-              {state.result.matched_weight} of {state.result.total_weight} weighted points supported.
-              {' '}Must-have skills count for 2 points and nice-to-have skills count for 1.
-              Coverage is the percentage of approved points supported by recorded evidence.
+              {state.result.scorer_version === 'vacancy-weights-v1'
+                ? 'The score is the sum of the approved weights supported by verified evidence.'
+                : 'Coverage uses 2 points for must-have skills and 1 point for nice-to-have skills.'}
+              {' '}Use CV coverage for shortlisting only.
             </p>
             <p className="text-sm">
               Review the recorded skills against the original CV and assess suitability independently.
@@ -143,6 +146,12 @@ export default function CvMatchScore({
                 onReloadMatch={() => startRequest('GET')}
               />
             )}
+          </>
+        ) : state.result.status === 'outdated' ? (
+          <>
+            <p role="status">The previous score is outdated. The vacancy criteria or weights changed.</p>
+            {state.result.can_calculate && <button type="button" className={buttonClass}
+              onClick={() => startRequest('POST')}>Recalculate match score</button>}
           </>
         ) : state.result.status === 'not_scored' ? (
           <>

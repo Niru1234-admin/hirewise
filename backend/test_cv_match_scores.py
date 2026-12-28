@@ -73,7 +73,7 @@ class MatchScoreTests(unittest.TestCase):
         if statement == "set transaction isolation level repeatable read":
             return None
         if "left join hirewise.application_cv_profiles" in statement:
-            row = self.source if parameters == (RECRUITER, VACANCY, APPLICATION) else None
+            row = (*self.source, "accepted", None) if parameters == (RECRUITER, VACANCY, APPLICATION) else None
         elif statement == ASSIGNED_VACANCY_SQL:
             self.assertEqual(parameters, (RECRUITER, VACANCY))
             row = (DESCRIPTION,)
@@ -83,6 +83,8 @@ class MatchScoreTests(unittest.TestCase):
         elif statement == READ_LATEST_VERSION_SQL:
             self.assertEqual(parameters, (VACANCY,))
             row = self.approval
+        elif "criteria_version_id is distinct from" in statement:
+            row = (any(key[0] == parameters[0] and key[2] != parameters[1] for key in self.saved),)
         elif statement == READ_MATCH_SQL:
             row = (self.saved[parameters],) if parameters in self.saved else None
         elif statement == INSERT_MATCH_SQL:
@@ -143,11 +145,11 @@ class MatchScoreTests(unittest.TestCase):
         changed = [*CRITERIA, {"name": "Docker", "priority": "nice_to_have", "source_excerpt": ""}]
         self.draft = (DRAFT, CRITERIA, changed, 2)
         for request in (self.client.get, self.client.post):
-            self.assertEqual(request(self.path).json(), {"status": "no_approved_criteria"})
+            self.assertEqual(request(self.path).json(), {"status": "outdated", "can_calculate": False})
         self.assertEqual(len(self.saved), 1)
         new_approval = uuid4()
         self.approval = (new_approval, 2, DRAFT, 2, APPROVED_AT, changed)
-        self.assertEqual(self.client.get(self.path).json()["status"], "not_scored")
+        self.assertEqual(self.client.get(self.path).json()["status"], "outdated")
         result = self.assert_score(self.client.post(self.path), 50, 3, 6)
         self.assertEqual(result["criteria_version_id"], str(new_approval))
         self.assertEqual(result["criteria_version"], 2)

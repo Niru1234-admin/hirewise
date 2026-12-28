@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import time
@@ -12,10 +13,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints
 
 from account import Account
+from cv_file_security import CvVerificationUnavailable, UnsafeCv, pdf_worker
+from screening_consent import require_ai_consent
 from cv_uploads import db_connection, read_candidate_cv_pdf
 from cv_documents import (
     CvNeedsReview, CvProcessingUnavailable, ReviewReason, MAX_PAGES,
-    normalize_text, read_cv_pages, read_cv_page_count,
+    normalize_text, read_cv_pages,
 )
 from skill_matching import (
     canonical_skill_key, explicit_skill_labels, mentions_skill, recorded_skill_labels,
@@ -226,14 +229,26 @@ def _extract_chunk(chunk: dict, budget: float) -> ExtractedCv:
     return ExtractedCv(**result)
 
 
-def extract_cv(pdf: bytes) -> ExtractedCv:
+def isolated_cv_pages(pdf: bytes, *, deadline: float) -> list[str]:
+    try:
+        payload = json.loads(pdf_worker(pdf, "text"))
+    except UnsafeCv as error:
+        raise CvNeedsReview("unreadable_pdf") from error
+    if "review_reason" in payload:
+        raise CvNeedsReview(payload["review_reason"])
+    if time.monotonic() >= deadline:
+        raise CvProcessingUnavailable("CV processing budget exceeded.")
+    return payload["pages"]
+
+
+def extract_cv(pdf: bytes, *, page_reader=None) -> ExtractedCv:
     # Local Ollama and OCR work is intentionally serialized in this process.
     # A busy server returns a retryable 503 through the existing route handler.
     if not _processing_slot.acquire(blocking=False):
         raise CvProcessingUnavailable("CV processor is busy.")
     try:
         deadline = time.monotonic() + PROCESSING_BUDGET_SECONDS
-        pages = read_cv_pages(pdf, deadline=deadline)
+        pages = (page_reader or read_cv_pages)(pdf, deadline=deadline)
         chunks = split_cv_pages(pages)
         direct_skills = [explicit_skill_labels(page) for page in pages]
         uncertain_lines = {
@@ -302,7 +317,7 @@ def read_cv_source(connection, recruiter_id: UUID, vacancy_id: UUID, application
         select application.upload_id, upload.storage_key,
                saved.status, coalesce(saved.recruiter_profile, saved.profile),
                saved.review_reason, saved.revision, saved.recruiter_profile is not null,
-               coalesce(saved.skills_verified, false)
+               coalesce(saved.skills_verified, false), application.ai_consent, upload.verified_sha256
         from hirewise.recruiter_vacancy_assignments as assignment
         join hirewise.staff_roles as staff
           on staff.user_id = assignment.recruiter_id and staff.role = 'recruiter'
@@ -332,6 +347,7 @@ def load_cv_source(recruiter_id: UUID, vacancy_id: UUID, application_id: UUID):
 
     if row is None:
         raise HTTPException(404, "Application not found.", headers=PRIVATE_HEADERS)
+    require_ai_consent(row[8])
     return row
 
 
@@ -358,6 +374,7 @@ def save_cv_profile(
           and assignment.vacancy_id = %s
           and application.id = %s
           and application.upload_id = %s
+          and application.ai_consent = 'accepted'
         for no key update of application
         for share of assignment, staff
         on conflict (application_id) do update
@@ -404,6 +421,7 @@ def retry_cv_profile(
               and assignment.vacancy_id = %s
               and application.id = %s
               and application.upload_id = %s
+              and application.ai_consent = 'accepted'
             for no key update of application
             for share of assignment, staff
         )
@@ -441,7 +459,7 @@ def get_cv_profile(
 ) -> CvProfileResult:
     response.headers.update(PRIVATE_HEADERS)
     row = load_cv_source(recruiter.id, vacancy_id, application_id)
-    return profile_response(*row[2:])
+    return profile_response(*row[2:8])
 
 
 @router.post("/cv-profile", response_model=CvProfileResult)
@@ -457,18 +475,18 @@ def create_cv_profile(
     upload_id, storage_key, status, *_ = row
     retrying = retry_failed and status == "needs_review"
     if status is not None and not retrying:
-        return profile_response(*row[2:])
+        return profile_response(*row[2:8])
 
     try:
         try:
-            pdf = read_candidate_cv_pdf(storage_key)
+            pdf = read_candidate_cv_pdf(storage_key, row[9])
         except ValueError as error:
             raise CvNeedsReview("unreadable_pdf") from error
 
-        result = CvProfileResult(status="parsed", profile=extract_cv(pdf))
+        result = CvProfileResult(status="parsed", profile=extract_cv(pdf, page_reader=isolated_cv_pages))
     except CvNeedsReview as error:
         result = CvProfileResult(status="needs_review", review_reason=error.reason)
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, CvVerificationUnavailable) as error:
         logger.warning("CV extraction unavailable (%s)", type(error).__name__)
         raise HTTPException(
             503, "Could not extract CV details. Try again.", headers=PRIVATE_HEADERS
@@ -496,7 +514,7 @@ def create_cv_profile(
                     raise HTTPException(
                         409, "The CV changed. Reopen the profile.", headers=PRIVATE_HEADERS
                     )
-                saved = current[2:]
+                saved = current[2:8]
     except (psycopg.Error, KeyError) as error:
         logger.warning("CV profile save failed (%s)", type(error).__name__)
         raise HTTPException(
@@ -527,6 +545,7 @@ def save_cv_correction(
               and assignment.vacancy_id = %s
               and application.id = %s
               and application.upload_id = %s
+              and application.ai_consent = 'accepted'
             for no key update of application
             for share of assignment, staff
         )
@@ -567,7 +586,7 @@ def update_cv_profile(
 ) -> CvProfileResult:
     response.headers.update(PRIVATE_HEADERS)
     row = load_cv_source(recruiter.id, vacancy_id, application_id)
-    upload_id, storage_key, status, _, reason, revision, _, skills_verified = row
+    upload_id, storage_key, status, _, reason, revision, _, skills_verified, _, verified_sha256 = row
     manual_entry = status == "needs_review" and reason in MANUAL_ENTRY_REASONS
 
     if (status != "parsed" and not manual_entry) or revision != change.expected_revision:
@@ -581,12 +600,12 @@ def update_cv_profile(
         )
 
     try:
-        page_count = read_cv_page_count(read_candidate_cv_pdf(storage_key))
+        page_count = int(pdf_worker(read_candidate_cv_pdf(storage_key, verified_sha256), "inspect"))
     except (CvNeedsReview, ValueError) as error:
         raise HTTPException(
             422, "Could not verify the submitted CV pages.", headers=PRIVATE_HEADERS
         ) from error
-    except (httpx.HTTPError, KeyError) as error:
+    except (httpx.HTTPError, KeyError, CvVerificationUnavailable) as error:
         logger.warning("CV source lookup for correction failed (%s)", type(error).__name__)
         raise HTTPException(
             503, "Could not load the submitted CV. Try again.", headers=PRIVATE_HEADERS

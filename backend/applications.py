@@ -8,6 +8,7 @@ from pydantic import BaseModel, EmailStr, HttpUrl, StringConstraints
 
 from account import Account, get_my_account
 from cv_uploads import db_connection
+from screening_consent import AI_NOTICE_VERSION, ConsentChoice
 
 from datetime import datetime
 from psycopg.rows import dict_row
@@ -29,6 +30,8 @@ class ApplicationRequest(BaseModel):
     cover_letter: CoverLetter | None = None
     linkedin_url: ProfileLink | None = None
     upload_id: UUID
+    ai_consent: ConsentChoice
+    ai_notice_version: Literal[AI_NOTICE_VERSION]
 
 
 class ApplicationResult(BaseModel):
@@ -68,7 +71,7 @@ def submit_application(
 
         upload = connection.execute(
             """
-            select consumed_at
+            select consumed_at, verified_sha256 is not null
             from hirewise.cv_uploads
             where id = %s and vacancy_id = %s and candidate_id = %s
             for update
@@ -82,7 +85,7 @@ def submit_application(
         if upload[0] is not None:
             existing = connection.execute(
                 """
-                select id from hirewise.applications
+                select id, ai_consent, ai_notice_version from hirewise.applications
                 where upload_id = %s
                   and vacancy_id = %s
                   and candidate_id = %s
@@ -94,7 +97,15 @@ def submit_application(
             if existing is None:
                 raise reject(409, "submission_conflict")
 
+            # A replay can acknowledge a legacy submission without recording
+            # consent on the historical snapshot.
+            if existing[1] is not None and existing[1:] != (data.ai_consent, data.ai_notice_version):
+                raise reject(409, "submission_conflict")
+
             return existing[0], False
+
+        if not upload[1]:
+            raise reject(409, "upload_unavailable")
 
         is_open = connection.execute(
             """
@@ -122,8 +133,9 @@ def submit_application(
             """
             insert into hirewise.applications
                 (vacancy_id, upload_id, candidate_id, first_name, last_name,
-                 email, phone_number, cover_letter, linkedin_url)
-            values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 email, phone_number, cover_letter, linkedin_url,
+                 ai_consent, ai_consent_at, ai_notice_version)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp(), %s)
             on conflict (vacancy_id, candidate_id) do nothing
             returning id
             """,
@@ -131,6 +143,7 @@ def submit_application(
                 vacancy_id, data.upload_id, candidate_id, data.first_name,
                 data.last_name, str(data.email), data.phone_number or None,
                 data.cover_letter or None, data.linkedin_url or None,
+                data.ai_consent, data.ai_notice_version,
             ),
         ).fetchone()
 

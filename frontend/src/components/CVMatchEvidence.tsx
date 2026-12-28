@@ -194,7 +194,9 @@ export default function CVMatchEvidence({
                 {row.criterion}<small>{row.priority === 'must_have' ? 'Required' : 'Preferred'}</small>
               </th>
               <td><span className="staff-badge" data-tone={row.status === 'supported' ? 'positive' : 'warning'}>{statusLabels[row.status]}</span></td>
-              <td>{row.matched_weight}/{row.weight}</td>
+              <td>{match.scorer_version === 'vacancy-weights-v1'
+                ? (row.matched_weight / 100).toFixed(2) + '% / ' + (row.weight / 100).toFixed(2) + '%'
+                : row.matched_weight + '/' + row.weight}</td>
               <td>
                 {row.references.length > 0 && (
                   <ul className="list-disc space-y-1 pl-5">
