@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useRef, useState } from 'react'
 import { InterviewCard, type Interview } from './InterviewDetails'
+import BookingInterviewPreparation from './BookingInterviewPreparation'
 import { useCandidateResource } from './useCandidateResource'
 
 type RecruiterInterview = Interview & {
@@ -185,6 +186,8 @@ export default function RecruiterInterviews({ path, accessToken }: { path: strin
       onClose={() => setAction(null)} submit={(request, values) => void submit(request, values)} />}
     {!workspace.interviews.length && <p>No interviews booked.</p>}
     {workspace.interviews.map(interview => <InterviewCard key={interview.id} interview={interview}>
+      <BookingInterviewPreparation key={interview.version}
+        path={path + '/' + encodeURIComponent(interview.id)} token={accessToken} />
       {interview.notification_status && <p>Email status: {notifications[interview.notification_status]}</p>}
       {interview.failed_notification_kinds.length > 0 && <p>
         Failed email delivery: {Array.from(new Set(interview.failed_notification_kinds), kind => noticeNames[kind]).join(', ')}

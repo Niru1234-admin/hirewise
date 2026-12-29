@@ -58,7 +58,7 @@ def isolated_database(dsn, *, through: int | None = None):
 
 
 class SchedulingFixture:
-    def __init__(self, connection):
+    def __init__(self, connection, *, engineering_consent=None):
         self.users = {}
         self.vacancies = {}
         self.applications = {}
@@ -89,7 +89,7 @@ class SchedulingFixture:
                 (vacancy_id, self.users["recruiter"]),
             )
             self.seed_plan(connection, vacancy_id, 1)
-        self.seed_application(connection, "engineering", "candidate")
+        self.seed_application(connection, "engineering", "candidate", ai_consent=engineering_consent)
         self.seed_application(connection, "design", "candidate")
         self.seed_application(connection, "design", "other")
         self.seed_application(connection, "engineering", "other", "screening")
@@ -118,7 +118,7 @@ class SchedulingFixture:
             (plan_id, f"Technical conversation v{version}", plan_id),
         )
 
-    def seed_application(self, connection, vacancy, name, stage="shortlisted"):
+    def seed_application(self, connection, vacancy, name, stage="shortlisted", *, ai_consent=None):
         vacancy_id = self.vacancies[vacancy]
         candidate_id = self.users[name]
         upload_id, application_id = uuid4(), uuid4()
@@ -128,12 +128,21 @@ class SchedulingFixture:
                values (%s, %s, %s, %s, 'synthetic.pdf', 20)""",
             (upload_id, vacancy_id, candidate_id, str(upload_id)),
         )
-        connection.execute(
-            """insert into hirewise.applications
-                 (id, vacancy_id, upload_id, candidate_id, first_name, last_name, email, status)
-               values (%s, %s, %s, %s, %s, 'Example', %s, %s)""",
-            (application_id, vacancy_id, upload_id, candidate_id, name.title(), self.email(name), stage),
-        )
+        values = (application_id, vacancy_id, upload_id, candidate_id, name.title(), self.email(name), stage)
+        if ai_consent is None:
+            connection.execute(
+                """insert into hirewise.applications
+                     (id, vacancy_id, upload_id, candidate_id, first_name, last_name, email, status)
+                   values (%s, %s, %s, %s, %s, 'Example', %s, %s)""", values,
+            )
+        else:
+            connection.execute(
+                """insert into hirewise.applications
+                     (id, vacancy_id, upload_id, candidate_id, first_name, last_name, email, status,
+                      ai_consent, ai_consent_at, ai_notice_version)
+                   values (%s, %s, %s, %s, %s, 'Example', %s, %s, %s, now(), '2026-12-27-v1')""",
+                (*values, ai_consent),
+            )
         self.applications[vacancy, name] = application_id
 
     def booking(self, *, minutes=0, interviewer="interviewer", **updates):

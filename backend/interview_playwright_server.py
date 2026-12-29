@@ -34,6 +34,8 @@ def main():
                 "users": fixture.users,
                 "applicationId": fixture.applications["engineering", "candidate"],
                 "vacancyId": fixture.vacancies["engineering"],
+                "preparationApplicationId": fixture.applications["design", "candidate"],
+                "preparationVacancyId": fixture.vacancies["design"],
                 "starts": fixture.start.isoformat(),
             }
 

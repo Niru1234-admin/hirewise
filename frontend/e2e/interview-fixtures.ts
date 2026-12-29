@@ -1,7 +1,14 @@
 import { test as base, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 
 type Role = 'recruiter' | 'candidate' | 'interviewer' | 'other-interviewer' | 'other' | 'screening-accept' | 'screening-decline'
-type Seed = { users: Record<Role, string>; applicationId: string; vacancyId: string; starts: string }
+type Seed = {
+  users: Record<Role, string>
+  applicationId: string
+  vacancyId: string
+  preparationApplicationId: string
+  preparationVacancyId: string
+  starts: string
+}
 type RoleSession = (role: Role) => Promise<Page>
 
 export const test = base.extend<{ seed: Seed; roleSession: RoleSession }>({

@@ -5,6 +5,7 @@ import { CandidateStatusBadge } from './CandidateStatusBadge'
 import { applicationPath, candidatePages } from './candidateRoutes'
 import { useCandidateResource } from './useCandidateResource'
 import { CandidateInterviews, type Interview } from './InterviewDetails'
+import InterviewAiConsent from './InterviewAiConsent'
 import WithdrawApplicationAction from './WithdrawApplicationAction'
 
 type ApplicationSummary = {
@@ -76,6 +77,7 @@ function ApplicationProgress({ application, accessToken, retry, onWithdrawn }: {
         </section>
         <div className="candidate-page__stack">
           <CandidateInterviews resource={invitations} />
+          <InterviewAiConsent key={application.application_id} applicationId={application.application_id} token={accessToken} />
           <section className="candidate-page__panel candidate-page__stack candidate-page__side candidate-page__next">
             <div className="candidate-page__next-intro">
               <h2>Next step</h2>
