@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx
 import psycopg
+from psycopg.types.json import Jsonb
 
 import account
 import interview_ai as ai
@@ -502,7 +503,7 @@ class InterviewPreparationTests(TestCase):
 
 @skipUnless(DSN, "A disposable loopback PostgreSQL connection is required")
 class InterviewPreparationUpgradeTests(TestCase):
-    def test_populated_024_upgrade_preserves_booking_invitation_and_application(self):
+    def test_populated_024_through_027_preserves_booking_invitation_and_preparation(self):
         with isolated_database(DSN, through=24) as dsn, psycopg.connect(dsn, autocommit=True) as conn:
             with conn.transaction():
                 fixture = SchedulingFixture(conn, engineering_consent="declined")
@@ -538,4 +539,38 @@ class InterviewPreparationUpgradeTests(TestCase):
             for version in ("025_", "026_"):
                 conn.execute(next(migrations.glob(version + "*.sql")).read_text(encoding="utf-8"))
             self.assertEqual([conn.execute(query).fetchall() for query in queries], before)
-            self.assertEqual(conn.execute("select count(*) from hirewise.interview_material_releases").fetchone(), (0,))
+            draft = content()
+            recruiter = fixture.users["recruiter"]
+            conn.execute("""
+                insert into hirewise.interview_material_drafts
+                    (plan_version_id, round_number, revision, questions, criteria, source, updated_by)
+                values (%s, 1, 1, %s, %s, 'manual', %s)
+            """, (plan, Jsonb(draft["questions"]), Jsonb(draft["criteria"]), recruiter))
+            (rubric,) = conn.execute("""
+                insert into hirewise.interview_rubric_versions
+                    (plan_version_id, round_number, version, compatibility_reason, criteria, scale_id, approved_by)
+                values (%s, 1, 1, 'initial', %s, 'interview-0-5-v1', %s) returning id
+            """, (plan, Jsonb(draft["criteria"]), recruiter)).fetchone()
+            (approved,) = conn.execute("""
+                insert into hirewise.interview_material_versions
+                    (plan_version_id, round_number, version, draft_revision, rubric_version_id, questions, source, approved_by)
+                values (%s, 1, 1, 1, %s, %s, 'manual', %s) returning id
+            """, (plan, rubric, Jsonb(draft["questions"]), recruiter)).fetchone()
+            conn.execute("""
+                insert into hirewise.interview_material_releases
+                    (interview_id, application_id, plan_version_id, round_number, revision,
+                     materials_version_id, booking_version, released_by)
+                values (%s, %s, %s, 1, 1, %s, 1, %s)
+            """, (interview, application, plan, approved, recruiter))
+            prepared_queries = (
+                "select * from hirewise.interview_material_drafts", "select * from hirewise.interview_rubric_versions",
+                "select * from hirewise.interview_material_versions", "select * from hirewise.interview_material_releases",
+            )
+            prepared = [conn.execute(query).fetchall() for query in prepared_queries]
+            conn.execute(next(migrations.glob("027_*.sql")).read_text(encoding="utf-8"))
+            self.assertEqual([conn.execute(query).fetchall() for query in queries], before)
+            self.assertEqual([conn.execute(query).fetchall() for query in prepared_queries], prepared)
+            self.assertEqual(conn.execute("""
+                select interview_id, revision, interviewer_id from hirewise.interview_assignment_versions
+            """).fetchall(), [(interview, 1, fixture.users["interviewer"])])
+            self.assertEqual(conn.execute("select count(*) from hirewise.interview_evaluation_drafts").fetchone(), (0,))

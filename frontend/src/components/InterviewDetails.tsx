@@ -1,4 +1,6 @@
+import { useCallback, useState } from 'react'
 import { CandidatePageError } from './CandidatePageParts'
+import InterviewEvaluation from './InterviewEvaluation'
 import { StaffHeading } from './StaffPortalLayout'
 import { useCandidateResource } from './useCandidateResource'
 import './interviews.css'
@@ -84,6 +86,9 @@ export function CandidateInterviews({ resource }: {
 
 export function InterviewerSchedule({ accessToken }: { accessToken: string }) {
   const { state, retry } = useCandidateResource<AssignedInterview[]>('/api/staff/interviewer/interviews', accessToken)
+  const [hidden, setHidden] = useState<string[]>([])
+  const hide = useCallback((id: string) => setHidden(ids => ids.includes(id) ? ids : [...ids, id]), [])
+  const interviews = state.kind === 'ready' ? state.data.filter(interview => !hidden.includes(interview.id)) : []
   return <>
     <StaffHeading title="Assigned interviews" />
     <section className="staff-panel staff-workflow" aria-label="Assigned interviews">
@@ -92,8 +97,14 @@ export function InterviewerSchedule({ accessToken }: { accessToken: string }) {
         <p role="alert">Couldn’t load assigned interviews.</p>
         <button className="staff-button" type="button" onClick={retry}>Try again</button>
       </div>}
-      {state.kind === 'ready' && (state.data.length
-        ? state.data.map(interview => <InterviewCard key={interview.id} interview={interview} />)
+      {state.kind === 'ready' && hidden.length > 0 && <div className="staff-workflow">
+        <p role="alert">An interview is no longer available to you.</p>
+        <button className="staff-button" type="button" onClick={() => { setHidden([]); retry() }}>Reload assigned interviews</button>
+      </div>}
+      {state.kind === 'ready' && (interviews.length
+        ? interviews.map(interview => <InterviewCard key={interview.id} interview={interview}>
+          <InterviewEvaluation interviewId={interview.id} token={accessToken} onAccessLost={hide} />
+        </InterviewCard>)
         : <p>No interviews have been assigned to you.</p>)}
     </section>
   </>

@@ -35,6 +35,7 @@ from interview_rounds import router as interview_rounds_router
 from interview_scheduling import router as interview_scheduling_router
 from interview_materials import router as interview_materials_router
 from interview_preparation import router as interview_preparation_router
+from interview_evaluation import router as interview_evaluation_router
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -58,6 +59,7 @@ app.include_router(interview_rounds_router)
 app.include_router(interview_scheduling_router)
 app.include_router(interview_materials_router)
 app.include_router(interview_preparation_router)
+app.include_router(interview_evaluation_router)
 logger = logging.getLogger(__name__)
 
 

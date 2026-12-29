@@ -1,4 +1,4 @@
-// Phase 2 handoff types. Phase 1 supplies preparation and does not serve these endpoints.
+// Wire contract for the interviewer evaluation workspace and its draft saves.
 import type { Interview } from './InterviewDetails'
 import type { Criterion, Question, RubricVersion, Scale, Score, VisibleFollowUps } from './interviewPreparationApi'
 

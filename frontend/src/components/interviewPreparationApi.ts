@@ -102,18 +102,20 @@ export const materialsPath = (vacancyId: string, planVersion: number, roundNumbe
 
 export class PreparationError extends Error {
   readonly code: string
+  readonly status?: number
 
-  constructor(message: string, code: string) {
+  constructor(message: string, code: string, status?: number) {
     super(message)
     this.code = code
+    this.status = status
   }
 }
 
 export async function preparationRequest<T>(
-  path: string, token: string, method: 'GET' | 'POST' | 'PUT', body?: object,
+  path: string, token: string, method: 'GET' | 'POST' | 'PUT', body?: object, signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(path, {
-    method, cache: 'no-store',
+    method, cache: 'no-store', signal,
     headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   })
@@ -122,6 +124,7 @@ export async function preparationRequest<T>(
     throw new PreparationError(
       typeof error?.message === 'string' ? error.message : 'Couldn’t complete the preparation request. Try again.',
       typeof error?.code === 'string' ? error.code : 'request_failed',
+      response.status,
     )
   }
   return await response.json() as T

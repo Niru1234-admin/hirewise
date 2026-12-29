@@ -24,9 +24,14 @@ def main():
         import account
         from cv_uploads import db_connection
 
-        with db_connection() as connection:
-            fixture = SchedulingFixture(connection)
-            seed_screening(connection, fixture)
+        def seed_fixtures():
+            with db_connection() as connection:
+                connection.execute("truncate auth.users, hirewise.vacancies cascade")
+                seeded = SchedulingFixture(connection)
+                seed_screening(connection, seeded)
+            return seeded
+
+        fixture = seed_fixtures()
 
         @app.get("/__playwright/fixtures", include_in_schema=False)
         def test_fixtures():
@@ -36,8 +41,18 @@ def main():
                 "vacancyId": fixture.vacancies["engineering"],
                 "preparationApplicationId": fixture.applications["design", "candidate"],
                 "preparationVacancyId": fixture.vacancies["design"],
+                "evaluationApplicationId": fixture.applications["design", "other"],
                 "starts": fixture.start.isoformat(),
             }
+
+        @app.post("/__playwright/reset", include_in_schema=False)
+        def reset_fixtures():
+            nonlocal fixture
+            fixture = seed_fixtures()
+            return test_fixtures()
+
+        def fake_auth(url, **kwargs):
+            return fixture.fake_auth(url, **kwargs)
 
         @app.post("/__playwright/fail-next-delivery", include_in_schema=False)
         def fail_next_delivery():
@@ -46,7 +61,7 @@ def main():
             return {"processed": deliver_one(provider)}
 
         with (
-            patch.object(account.httpx, "get", side_effect=fixture.fake_auth),
+            patch.object(account.httpx, "get", side_effect=fake_auth),
             private_storage_stub(),
             scanner_stub(),
         ):

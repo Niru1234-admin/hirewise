@@ -7,13 +7,14 @@ type Seed = {
   vacancyId: string
   preparationApplicationId: string
   preparationVacancyId: string
+  evaluationApplicationId: string
   starts: string
 }
 type RoleSession = (role: Role) => Promise<Page>
 
 export const test = base.extend<{ seed: Seed; roleSession: RoleSession }>({
   seed: async ({ request }, provide) => {
-    const response = await request.get('http://127.0.0.1:8017/__playwright/fixtures')
+    const response = await request.post('http://127.0.0.1:8017/__playwright/reset')
     expect(response.ok()).toBeTruthy()
     await provide(await response.json())
   },
