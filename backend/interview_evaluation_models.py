@@ -4,12 +4,14 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StrictBool, StringConstraints
 
 from interview_materials_models import Criterion, Input, PositiveVersion, Question, ReleasedFollowUps, Revision, Scale
 from interview_scheduling_models import AssignedInterview
 
-EvaluationBlocker = Literal["not_prepared", "unavailable", "not_invited", "interview_not_started", "incomplete_evaluation"]
+EvaluationBlocker = Literal[
+    "not_prepared", "unavailable", "not_invited", "interview_not_started", "incomplete_evaluation", "already_submitted",
+]
 
 
 class EvaluationEntry(Input):
@@ -18,13 +20,33 @@ class EvaluationEntry(Input):
     notes: Annotated[str, StringConstraints(strict=True, max_length=2000)]
 
 
-class SaveInterviewEvaluation(Input):
+class EvaluationRevisions(Input):
     expected_interview_version: PositiveVersion
     expected_assignment_revision: PositiveVersion
     expected_preparation_revision: Revision
     expected_evaluation_revision: Revision
     materials_version_id: UUID
+
+
+class SaveInterviewEvaluation(EvaluationRevisions):
     entries: Annotated[list[EvaluationEntry], Field(min_length=1, max_length=8)]
+
+
+class SubmitInterviewEvaluation(EvaluationRevisions):
+    assessment_confirmed: StrictBool
+
+
+class EvaluationSubmission(BaseModel):
+    interview_id: UUID
+    interview_version: int
+    assignment_revision: int
+    preparation_revision: int
+    evaluation_id: UUID
+    evaluation_revision: int
+    materials_version_id: UUID
+    assessment_confirmed: Literal[True]
+    submitted_at: datetime
+    submitted_by: UUID
 
 
 class EvaluationMaterials(BaseModel):
@@ -43,22 +65,22 @@ class EvaluationMaterials(BaseModel):
     scale: Scale
 
 
-class EvaluationDraft(BaseModel):
+class SavedEvaluation(BaseModel):
     id: UUID
-    state: Literal["draft"] = "draft"
+    state: Literal["draft", "submitted"] = "draft"
     revision: int
     materials_version_id: UUID
     rubric_version_id: UUID
     follow_up_version_id: UUID | None
     entries: list[EvaluationEntry]
     updated_at: datetime
-    submitted_at: None = None
-    submitted_by: None = None
+    submitted_at: datetime | None = None
+    submitted_by: UUID | None = None
 
 
 class EvaluationPermissions(BaseModel):
     can_save: bool
-    can_submit: Literal[False] = False
+    can_submit: bool = False
     save_blockers: list[EvaluationBlocker]
     submit_blockers: list[EvaluationBlocker]
 
@@ -71,5 +93,12 @@ class InterviewEvaluationWorkspace(BaseModel):
     materials_state: Literal["ready", "not_prepared", "unavailable"]
     materials: EvaluationMaterials | None
     follow_ups: ReleasedFollowUps | None
-    evaluation: EvaluationDraft | None
+    evaluation: SavedEvaluation | None
     permissions: EvaluationPermissions
+
+
+class SubmittedEvaluationReview(BaseModel):
+    submission: EvaluationSubmission
+    materials: EvaluationMaterials
+    follow_ups: ReleasedFollowUps | None
+    evaluation: SavedEvaluation

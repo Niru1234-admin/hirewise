@@ -1,6 +1,7 @@
 """Loopback test server for browser tests against the real API and fresh PostgreSQL."""
 
 import os
+from uuid import UUID
 
 import uvicorn
 
@@ -53,6 +54,18 @@ def main():
 
         def fake_auth(url, **kwargs):
             return fixture.fake_auth(url, **kwargs)
+
+        @app.post("/__playwright/interviews/{interview_id}/record-start", include_in_schema=False)
+        def record_test_interview_start(interview_id: UUID):
+            with db_connection() as connection:
+                (changed,) = connection.execute("""
+                    with updated as (
+                        update hirewise.interviews set starts_at = now() - interval '1 hour',
+                            ends_at = now() - interval '30 minutes' where id = %s returning id
+                    )
+                    select count(*) from updated
+                """, (interview_id,)).fetchone()
+            return {"updated": changed == 1}
 
         @app.post("/__playwright/fail-next-delivery", include_in_schema=False)
         def fail_next_delivery():

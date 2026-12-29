@@ -503,7 +503,7 @@ class InterviewPreparationTests(TestCase):
 
 @skipUnless(DSN, "A disposable loopback PostgreSQL connection is required")
 class InterviewPreparationUpgradeTests(TestCase):
-    def test_populated_024_through_027_preserves_booking_invitation_and_preparation(self):
+    def test_populated_024_through_028_preserves_booking_preparation_and_saved_draft(self):
         with isolated_database(DSN, through=24) as dsn, psycopg.connect(dsn, autocommit=True) as conn:
             with conn.transaction():
                 fixture = SchedulingFixture(conn, engineering_consent="declined")
@@ -574,3 +574,44 @@ class InterviewPreparationUpgradeTests(TestCase):
                 select interview_id, revision, interviewer_id from hirewise.interview_assignment_versions
             """).fetchall(), [(interview, 1, fixture.users["interviewer"])])
             self.assertEqual(conn.execute("select count(*) from hirewise.interview_evaluation_drafts").fetchone(), (0,))
+
+            with conn.transaction():
+                conn.execute("""
+                    insert into hirewise.interview_preparation_freezes (interview_id, preparation_revision) values (%s, 1)
+                """, (interview,))
+                (evaluation,) = conn.execute("""
+                    insert into hirewise.interview_evaluation_drafts (interview_id, assignment_revision, preparation_revision)
+                    values (%s, 1, 1) returning id
+                """, (interview,)).fetchone()
+                conn.execute("""
+                    insert into hirewise.interview_evaluation_revisions (evaluation_id, revision) values (%s, 1), (%s, 2)
+                """, (evaluation, evaluation))
+                conn.execute("""
+                    insert into hirewise.interview_evaluation_entries (evaluation_id, revision, criterion_id, score, notes)
+                    values (%s, 1, %s, null, ''), (%s, 2, %s, 0, 'No evidence after a fair opportunity.')
+                """, (evaluation, draft["criteria"][0]["id"], evaluation, draft["criteria"][0]["id"]))
+
+            evaluation_queries = (
+                "select * from hirewise.interview_assignment_versions",
+                "select * from hirewise.interview_preparation_freezes",
+                "select * from hirewise.interview_evaluation_drafts",
+                "select * from hirewise.interview_evaluation_revisions order by revision",
+                "select * from hirewise.interview_evaluation_entries order by revision",
+            )
+            evaluations = [conn.execute(query).fetchall() for query in evaluation_queries]
+            conn.execute(next(migrations.glob("028_*.sql")).read_text(encoding="utf-8"))
+            self.assertEqual([conn.execute(query).fetchall() for query in queries], before)
+            self.assertEqual([conn.execute(query).fetchall() for query in prepared_queries], prepared)
+            self.assertEqual([conn.execute(query).fetchall() for query in evaluation_queries], evaluations)
+            self.assertEqual(conn.execute("select count(*) from hirewise.interview_evaluation_submissions").fetchone(), (0,))
+
+            conn.execute("""
+                update hirewise.interviews set starts_at = now() - interval '1 hour', ends_at = now() where id = %s
+            """, (interview,))
+            self.assertEqual(conn.execute("""
+                insert into hirewise.interview_evaluation_submissions
+                    (interview_id, assignment_revision, preparation_revision, interview_version,
+                     evaluation_id, evaluation_revision, assessment_confirmed, submitted_by)
+                values (%s, 1, 1, 1, %s, 2, true, %s)
+                returning evaluation_id, evaluation_revision, assessment_confirmed
+            """, (interview, evaluation, fixture.users["interviewer"])).fetchone(), (evaluation, 2, True))

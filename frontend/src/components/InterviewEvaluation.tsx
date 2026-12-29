@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { EvaluationEntry, InterviewEvaluationWorkspace, SaveInterviewEvaluation } from './interviewEvaluationContract'
+import type {
+  EvaluationEntry, EvaluationRevisions, EvaluationSubmission, InterviewEvaluationWorkspace, SubmitInterviewEvaluation,
+} from './interviewEvaluationContract'
+import { ReleasedInterviewMaterials, SubmittedInterviewEvaluation } from './CompletedInterviewEvaluation'
 import { PreparationError, preparationRequest, type Score } from './interviewPreparationApi'
 
 type Feedback = { text: string; error?: boolean }
@@ -7,13 +10,24 @@ type Loaded = { kind: 'loaded'; data: InterviewEvaluationWorkspace; entries: Eva
 type Workspace = Loaded | { kind: 'loading' } | { kind: 'error'; message: string }
 
 function savedEntries(data: InterviewEvaluationWorkspace): EvaluationEntry[] {
-  return data.evaluation?.entries ?? data.materials?.criteria.map(({ id }) => ({
+  const entries = new Map(data.evaluation?.entries.map(entry => [entry.criterion_id, entry]))
+  return data.materials?.criteria.map(({ id }) => entries.get(id) ?? {
     criterion_id: id, score: null, notes: '',
-  })) ?? []
+  }) ?? []
 }
 
 function loaded(data: InterviewEvaluationWorkspace, feedback?: Feedback): Loaded {
   return { kind: 'loaded', data, entries: savedEntries(data), feedback }
+}
+
+function revisions(data: InterviewEvaluationWorkspace): EvaluationRevisions {
+  return {
+    expected_interview_version: data.interview_version,
+    expected_assignment_revision: data.assignment_revision,
+    expected_preparation_revision: data.preparation_revision,
+    expected_evaluation_revision: data.evaluation?.revision ?? 0,
+    materials_version_id: data.materials!.id,
+  }
 }
 
 function entryChanged(entry: EvaluationEntry, previous: EvaluationEntry) {
@@ -37,6 +51,9 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
   const path = '/api/staff/interviewer/interviews/' + encodeURIComponent(interviewId) + '/evaluation'
   const [state, setState] = useState<Workspace>({ kind: 'loading' })
   const [saving, setSaving] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const busy = saving || submitting
   const [showErrors, setShowErrors] = useState(false)
   const active = useRef<AbortController | null>(null)
   const saved = state.kind === 'loaded' ? savedEntries(state.data) : []
@@ -73,8 +90,9 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
     return controller
   }
 
-  async function reload(controller: AbortController, previous?: Loaded, conflict?: string) {
+  async function reload(controller: AbortController, previous?: Loaded, feedback?: Feedback) {
     setState({ kind: 'loading' })
+    setConfirmed(false)
     setShowErrors(false)
     try {
       const data = await preparationRequest<InterviewEvaluationWorkspace>(path, token, 'GET', undefined, controller.signal)
@@ -88,7 +106,7 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
         setState({ ...current, entries,
           feedback: { text: 'The evaluation changed. Your edits are still here. Review them before saving again.', error: true } })
       } else {
-        setState({ ...current, feedback: conflict ? { text: conflict, error: true } : undefined })
+        setState({ ...current, feedback })
       }
     } catch (error) {
       if (controller.signal.aborted) return
@@ -98,6 +116,7 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
   }
 
   function edit(index: number, update: Partial<Pick<EvaluationEntry, 'score' | 'notes'>>) {
+    setConfirmed(false)
     setState(previous => previous.kind === 'loaded' ? {
       ...previous, entries: previous.entries.map((entry, position) => index === position ? { ...entry, ...update } : entry),
     } : previous)
@@ -105,7 +124,7 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (state.kind !== 'loaded' || !state.data.materials || saving || !state.data.permissions.can_save) return
+    if (state.kind !== 'loaded' || !state.data.materials || busy || !state.data.permissions.can_save) return
     if (state.entries.some(entry => entry.score !== null && !entry.notes.trim())) {
       setShowErrors(true)
       setState({ ...state, feedback: { text: 'Add supporting notes for every scored criterion.', error: true } })
@@ -114,14 +133,7 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
     const controller = beginRequest()
     setSaving(true)
     setShowErrors(false)
-    const body: SaveInterviewEvaluation = {
-      expected_interview_version: state.data.interview_version,
-      expected_assignment_revision: state.data.assignment_revision,
-      expected_preparation_revision: state.data.preparation_revision,
-      expected_evaluation_revision: state.data.evaluation?.revision ?? 0,
-      materials_version_id: state.data.materials.id,
-      entries: state.entries,
-    }
+    const body = { ...revisions(state.data), entries: state.entries }
     try {
       const data = await preparationRequest<InterviewEvaluationWorkspace>(path, token, 'PUT', body, controller.signal)
       if (!controller.signal.aborted) setState(loaded(data, { text: 'Evaluation draft saved.' }))
@@ -131,7 +143,7 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
         setState({ kind: 'error', message: 'This interview is no longer available to you.' })
         onAccessLost(interviewId)
       } else if (error instanceof PreparationError && error.status === 409) {
-        await reload(controller, state, error.message)
+        await reload(controller, state, { text: error.message, error: true })
       } else {
         setState({ ...state, feedback: { text: error instanceof PreparationError
           ? error.message : 'Couldn’t save the evaluation. Try again.', error: true } })
@@ -141,8 +153,35 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
     }
   }
 
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (state.kind !== 'loaded' || !state.data.materials || busy || dirty
+      || !state.data.permissions.can_submit || !confirmed) return
+
+    const controller = beginRequest()
+    setSubmitting(true)
+    const body: SubmitInterviewEvaluation = { ...revisions(state.data), assessment_confirmed: confirmed }
+    try {
+      await preparationRequest<EvaluationSubmission>(path + '/submit', token, 'POST', body, controller.signal)
+      if (!controller.signal.aborted) await reload(controller, undefined, { text: 'Evaluation submitted.' })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (accessLost(error)) {
+        setState({ kind: 'error', message: 'This interview is no longer available to you.' })
+        onAccessLost(interviewId)
+      } else if (error instanceof PreparationError && error.status === 409) {
+        await reload(controller, undefined, { text: error.message, error: true })
+      } else {
+        setState({ ...state, feedback: { text: error instanceof PreparationError
+          ? error.message : 'Couldn’t confirm submission. Try submitting again.', error: true } })
+      }
+    } finally {
+      if (!controller.signal.aborted) setSubmitting(false)
+    }
+  }
+
   if (state.kind === 'loading') return <p role="status">Loading evaluation…</p>
-  const reloadButton = <button type="button" className="staff-button" disabled={saving}
+  const reloadButton = <button type="button" className="staff-button" disabled={busy}
     onClick={() => {
       if (!dirty || window.confirm('Reload the saved evaluation and discard unsaved edits?')) void reload(beginRequest())
     }}>Reload evaluation</button>
@@ -158,55 +197,70 @@ function EvaluationWorkspace({ interviewId, token, onAccessLost, onDirtyChange }
     {data.materials_state === 'not_prepared' && <p>Materials pending</p>}
     {data.materials_state === 'unavailable' && <p>Evaluation unavailable.</p>}
     {materials && <>
-      <section className="staff-form" aria-label="Released interview materials">
-        <h4>Released questions and rubric</h4>
-        <p>Materials v{materials.version} · Rubric v{materials.rubric_version}</p>
-        <ol>{materials.questions.map(question => <li key={question.id}>{question.text}</li>)}</ol>
-        {data.follow_ups && <div>
-          <h5>Released follow-ups</h5>
-          <ol>{data.follow_ups.questions.map(question => <li key={question.id}>{question.text}</li>)}</ol>
-        </div>}
-      </section>
-      {!data.permissions.can_save && <p>Draft scoring is available once the candidate is invited.</p>}
-      <form aria-label="Draft evaluation" className="staff-form" onSubmit={save} noValidate>
-        {materials.criteria.map((criterion, index) => {
-          const entry = state.entries[index]
-          const notesInvalid = showErrors && entry.score !== null && !entry.notes.trim()
-          const notesErrorId = 'notes-error-' + interviewId + '-' + criterion.id
-          return <fieldset key={criterion.id} className="staff-form staff-divider" disabled={saving || !data.permissions.can_save}>
-            <legend>{criterion.label}</legend>
-            <p>{criterion.description}</p>
-            <details>
-              <summary>Score descriptors</summary>
-              <ol start={0}>{criterion.anchors.map(anchor => <li key={anchor.value}>{anchor.descriptor}</li>)}</ol>
-            </details>
-            {data.permissions.can_save && <>
-              <label>Score for {criterion.label}
-                <select value={entry.score ?? ''} onChange={event => edit(index, {
-                  score: event.target.value === '' ? null : Number(event.target.value) as Score,
-                })}>
-                  <option value="">Unanswered</option>
-                  {criterion.anchors.map(anchor => <option key={anchor.value} value={anchor.value}>
-                    {anchor.value} · {anchor.descriptor}
-                  </option>)}
-                </select>
-              </label>
-              <label>Notes for {criterion.label}
-                <textarea value={entry.notes} rows={3} maxLength={2000} required={entry.score !== null}
-                  aria-invalid={notesInvalid || undefined} aria-describedby={notesInvalid ? notesErrorId : undefined}
-                  onChange={event => edit(index, { notes: event.target.value })} />
-              </label>
-              {notesInvalid && <p id={notesErrorId}>Add notes for {criterion.label}.</p>}
-            </>}
-          </fieldset>
-        })}
-        {data.permissions.can_save && <div className="staff-inline-actions">
-          <button className="staff-button staff-button--primary" type="submit" disabled={!dirty || saving}>
-            {saving ? 'Saving…' : 'Save evaluation draft'}
-          </button>
-          {dirty && <p role="status">Unsaved changes</p>}
-        </div>}
-      </form>
+      <ReleasedInterviewMaterials materials={materials} followUps={data.follow_ups} />
+      {data.evaluation?.state === 'submitted' ? (
+        <SubmittedInterviewEvaluation materials={materials} evaluation={data.evaluation} />
+      ) : data.permissions.save_blockers.includes('already_submitted') ? (
+        <p>An evaluation has already been submitted for this interview.</p>
+      ) : <>
+        {!data.permissions.can_save && <p>Draft scoring is available once the candidate is invited.</p>}
+        <form aria-label="Draft evaluation" className="staff-form" onSubmit={save} noValidate>
+          {materials.criteria.map((criterion, index) => {
+            const entry = state.entries[index]
+            const notesInvalid = showErrors && entry.score !== null && !entry.notes.trim()
+            const notesErrorId = 'notes-error-' + interviewId + '-' + criterion.id
+            return <fieldset key={criterion.id} className="staff-form staff-divider" disabled={busy || !data.permissions.can_save}>
+              <legend>{criterion.label}</legend>
+              <p>{criterion.description}</p>
+              <details>
+                <summary>Score descriptors</summary>
+                <ol start={0}>{criterion.anchors.map(anchor => <li key={anchor.value}>{anchor.descriptor}</li>)}</ol>
+              </details>
+              {data.permissions.can_save && <>
+                <label>Score for {criterion.label}
+                  <select value={entry.score ?? ''} onChange={event => edit(index, {
+                    score: event.target.value === '' ? null : Number(event.target.value) as Score,
+                  })}>
+                    <option value="">Unanswered</option>
+                    {criterion.anchors.map(anchor => <option key={anchor.value} value={anchor.value}>
+                      {anchor.value} · {anchor.descriptor}
+                    </option>)}
+                  </select>
+                </label>
+                <label>Notes for {criterion.label}
+                  <textarea value={entry.notes} rows={3} maxLength={2000} required={entry.score !== null}
+                    aria-invalid={notesInvalid || undefined} aria-describedby={notesInvalid ? notesErrorId : undefined}
+                    onChange={event => edit(index, { notes: event.target.value })} />
+                </label>
+                {notesInvalid && <p id={notesErrorId}>Add notes for {criterion.label}.</p>}
+              </>}
+            </fieldset>
+          })}
+          {data.permissions.can_save && <div className="staff-inline-actions">
+            <button className="staff-button staff-button--primary" type="submit" disabled={!dirty || busy}>
+              {saving ? 'Saving…' : 'Save evaluation draft'}
+            </button>
+            {dirty && <p role="status">Unsaved changes</p>}
+          </div>}
+        </form>
+        {data.permissions.can_save && <form className="staff-form staff-divider" onSubmit={submit}
+          aria-label="Submit completed evaluation">
+          {data.permissions.submit_blockers.includes('interview_not_started') && <p>Submission opens at the scheduled start.</p>}
+          {(dirty || data.permissions.submit_blockers.includes('incomplete_evaluation')) &&
+            <p>Save a score and supporting notes for every criterion before submitting.</p>}
+          <label>
+            <input type="checkbox" checked={confirmed} disabled={busy || dirty || !data.permissions.can_submit}
+              onChange={event => setConfirmed(event.target.checked)} />
+            {' '}I confirm that the assessment took place.
+          </label>
+          <div className="staff-inline-actions">
+            <button className="staff-button staff-button--primary" type="submit"
+              disabled={busy || dirty || !data.permissions.can_submit || !confirmed}>
+              {submitting ? 'Submitting…' : 'Submit evaluation'}
+            </button>
+          </div>
+        </form>}
+      </>}
     </>}
     {feedback && <p role={feedback.error ? 'alert' : 'status'}
       className={'staff-feedback' + (feedback.error ? ' staff-feedback--error' : '')}>{feedback.text}</p>}

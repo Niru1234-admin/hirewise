@@ -4,11 +4,12 @@ import os
 from threading import Barrier
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 import account
 import interview_evaluation as evaluation
@@ -16,8 +17,10 @@ import interview_materials as materials
 import interview_preparation as preparation
 import interview_scheduling as scheduling
 import staff
+from cv_match_scoring import WEIGHTED_SCORER_VERSION
 from interview_materials_models import INTERVIEW_NOTICE, Question
 from interview_test_support import SchedulingFixture, isolated_database
+from screening_test_support import SYNTHETIC_CRITERIA
 from test_interview_preparation_postgres import content
 
 DSN = os.getenv("INTERVIEW_TEST_DATABASE_URL")
@@ -302,7 +305,7 @@ class InterviewEvaluationTests(TestCase):
         self.request("PUT", route, self.body(current, expected_interview_version=cancelled["version"],
                                              expected_evaluation_revision=1), actor="interviewer", status=409)
 
-    def test_withdrawal_redacts_released_followups_from_existing_draft(self):
+    def test_withdrawal_redacts_released_followups_from_submitted_evaluation(self):
         booking, path, route = self.book()
         approved = self.approve(self.rubric())
         url = self.fixture.candidate_path().removesuffix("/interviews") + "/interview-ai-consent"
@@ -319,13 +322,24 @@ class InterviewEvaluationTests(TestCase):
         ))
         current = self.get(route)
         self.assertEqual(current["follow_ups"]["questions"], follow["questions"])
-        saved = self.request("PUT", route, self.body(current), actor="interviewer")
+        saved = self.save_complete(route)
         self.assertEqual(saved["evaluation"]["follow_up_version_id"], follow["id"])
+        self.recorded_start(booking)
+        receipt = self.submit(route, self.submission_body(saved))
+        self.assertEqual(self.get(path + "/evaluation", actor="recruiter")["follow_ups"]["version_id"], follow["id"])
         self.request("PUT", url, {**consent, "expected_revision": 1, "choice": "declined"}, actor="candidate")
         after = self.get(route)
         self.assertIsNone(after["follow_ups"])
         self.assertIsNone(after["evaluation"]["follow_up_version_id"])
         self.assertEqual(after["evaluation"]["entries"], saved["evaluation"]["entries"])
+        review = self.get(path + "/evaluation", actor="recruiter")
+        self.assertIsNone(review["follow_ups"])
+        self.assertIsNone(review["evaluation"]["follow_up_version_id"])
+        self.assertEqual(review["submission"], receipt)
+        with self.connect() as conn:
+            self.assertEqual(str(conn.execute("""
+                select follow_up_version_id from hirewise.interview_material_releases
+            """).fetchone()[0]), follow["id"])
         self.request("PUT", url, {**consent, "expected_revision": 2, "choice": "accepted"}, actor="candidate")
         self.assertIsNone(self.get(route)["follow_ups"])
 
@@ -399,7 +413,7 @@ class InterviewEvaluationTests(TestCase):
     def test_evaluation_tables_have_rls_and_no_direct_client_grants(self):
         tables = (
             "interview_assignment_versions", "interview_evaluation_drafts",
-            "interview_evaluation_revisions", "interview_evaluation_entries",
+            "interview_evaluation_revisions", "interview_evaluation_entries", "interview_evaluation_submissions",
         )
         with self.connect() as conn:
             grants = conn.execute("""
@@ -415,3 +429,236 @@ class InterviewEvaluationTests(TestCase):
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                     conn.execute(psycopg.sql.SQL("set local role {}").format(psycopg.sql.Identifier(role)))
                     conn.execute("select * from hirewise.interview_evaluation_drafts")
+
+
+    def recorded_start(self, booking):
+        with self.connect() as conn:
+            conn.execute("""
+                update hirewise.interviews set starts_at = now() - interval '1 hour',
+                    ends_at = now() - interval '30 minutes'
+                where id = %s
+            """, (booking["id"],))
+
+    def save_complete(self, route, *, actor="interviewer"):
+        body = self.body(self.get(route, actor=actor))
+        body["entries"][1].update(score=5, notes="Explained the trade-off and verified the outcome.")
+        return self.request("PUT", route, body, actor=actor)
+
+    def submission_body(self, workspace, **overrides):
+        return {key: value for key, value in self.body(workspace, assessment_confirmed=True, **overrides).items()
+                if key != "entries"}
+
+    def submit(self, route, body, *, actor="interviewer", status=200):
+        return self.request("POST", route + "/submit", body, actor=actor, status=status)
+
+    def test_submits_exact_saved_revision_and_recruiter_reviews_pinned_materials(self):
+        booking, path, route, approved = self.ready()
+        review_path = path + "/evaluation"
+        self.assertIsNone(self.get(review_path, actor="recruiter"))
+        saved = self.save_complete(route)
+        self.assertIsNone(self.get(review_path, actor="recruiter"))
+        self.approve(self.rubric(), 1)
+        self.recorded_start(booking)
+        before = self.get(route)
+        self.assertTrue(before["permissions"]["can_submit"])
+        body = self.submission_body(before)
+
+        untouched = (
+            "select * from hirewise.applications",
+            "select * from hirewise.application_stage_history",
+            "select * from hirewise.application_cv_matches",
+            "select * from hirewise.interviews",
+            "select * from hirewise.interview_audit",
+            "select * from hirewise.interview_notification_outbox",
+        )
+        with self.connect() as conn:
+            (criteria_id,) = conn.execute("""
+                insert into hirewise.vacancy_criteria_versions
+                    (vacancy_id, version, draft_id, draft_revision, criteria, approved_by)
+                values (%s, 1, %s, 1, %s, %s) returning id
+            """, (self.fixture.vacancies["engineering"], uuid4(), Jsonb(SYNTHETIC_CRITERIA),
+                  self.fixture.users["recruiter"])).fetchone()
+            conn.execute("""
+                insert into hirewise.application_cv_matches
+                    (application_id, cv_revision, criteria_version_id, scorer_version, result)
+                values (%s, %s, %s, %s, %s)
+            """, (self.fixture.applications["engineering", "candidate"], uuid4(), criteria_id,
+                  WEIGHTED_SCORER_VERSION, Jsonb({"score": 70.25})))
+            rows_before = [conn.execute(sql).fetchall() for sql in untouched]
+        receipt = self.submit(route, body)
+        self.assertTrue(receipt["assessment_confirmed"])
+        self.assertEqual(receipt["interview_version"], booking["version"])
+        self.assertEqual(receipt["submitted_by"], str(self.fixture.users["interviewer"]))
+        self.assertEqual(receipt["evaluation_revision"], saved["evaluation"]["revision"])
+        self.assertEqual(receipt["evaluation_id"], saved["evaluation"]["id"])
+        self.assertEqual(receipt["materials_version_id"], approved["id"])
+        self.assertEqual(self.submit(route, body), receipt)
+        self.assertEqual(self.submit(route, {**body, "expected_evaluation_revision": 2}, status=409)["code"],
+                         "already_submitted")
+        self.assertEqual(self.request("PUT", route, self.body(before), actor="interviewer", status=409)["code"],
+                         "already_submitted")
+
+        after = self.get(route)
+        self.assertFalse(after["permissions"]["can_save"])
+        self.assertFalse(after["permissions"]["can_submit"])
+        completed = after["evaluation"]
+        self.assertEqual(completed["state"], "submitted")
+        self.assertEqual(completed["entries"], saved["evaluation"]["entries"])
+        self.assertEqual([entry["score"] for entry in completed["entries"]], [0, 5])
+        review = self.get(review_path, actor="recruiter")
+        self.assertEqual(review["submission"], receipt)
+        self.assertEqual(review["evaluation"], completed)
+        self.assertEqual(review["materials"], before["materials"])
+        self.assertEqual(review["materials"]["rubric_version_id"], approved["rubric_version_id"])
+        with self.connect() as conn:
+            self.assertEqual([conn.execute(sql).fetchall() for sql in untouched], rows_before)
+            self.assertEqual(conn.execute("select count(*) from hirewise.interview_evaluation_submissions").fetchone(), (1,))
+
+    def test_submission_requires_invitation_start_complete_scores_notes_and_confirmation(self):
+        booking, _, route, _ = self.ready()
+        saved = self.save_complete(route)
+        body = self.submission_body(saved)
+        self.assertEqual(self.submit(route, body, status=409)["code"], "interview_not_started")
+        self.recorded_start(booking)
+        self.assertEqual(self.submit(route, {**body, "assessment_confirmed": False}, status=422)["code"],
+                         "confirmation_required")
+        self.submit(route, {key: value for key, value in body.items() if key != "assessment_confirmed"}, status=422)
+        self.submit(route, {**body, "assessment_confirmed": "true"}, status=422)
+        self.submit(route, {**body, "entries": saved["evaluation"]["entries"]}, status=422)
+        no_notes = self.body(saved)
+        no_notes["entries"][0]["notes"] = "  "
+        self.request("PUT", route, no_notes, actor="interviewer", status=422)
+        incomplete = self.request("PUT", route, self.body(saved), actor="interviewer")
+        self.assertFalse(incomplete["permissions"]["can_submit"])
+        self.assertEqual(self.submit(route, self.submission_body(incomplete), status=409)["code"],
+                         "incomplete_evaluation")
+        with self.connect() as conn:
+            self.assertEqual(conn.execute("select count(*) from hirewise.interview_evaluation_submissions").fetchone(), (0,))
+            self.assertEqual(conn.execute("""
+                select score from hirewise.interview_evaluation_entries where revision = 2 order by score nulls last
+            """).fetchall(), [(0,), (None,)])
+
+    def test_submission_rejects_every_stale_revision_and_foreign_materials(self):
+        booking, _, route, _ = self.ready()
+        self.recorded_start(booking)
+        draft = self.get(route)
+        self.assertEqual(self.submit(route, self.submission_body(draft), status=409)["code"], "incomplete_evaluation")
+        saved = self.save_complete(route)
+        body = self.submission_body(saved)
+        for field, value, code in (
+            ("expected_interview_version", body["expected_interview_version"] + 1, "stale_interview"),
+            ("expected_assignment_revision", body["expected_assignment_revision"] + 1, "stale_assignment"),
+            ("expected_preparation_revision", body["expected_preparation_revision"] + 1, "stale_preparation"),
+            ("expected_evaluation_revision", body["expected_evaluation_revision"] + 1, "stale_evaluation"),
+            ("materials_version_id", str(uuid4()), "stale_preparation"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(self.submit(route, {**body, field: value}, status=409)["code"], code)
+        self.submit(route, body)
+
+    def test_submission_and_review_require_current_role_and_assignment(self):
+        booking, path, route, _ = self.ready()
+        self.recorded_start(booking)
+        body = self.submission_body(self.save_complete(route))
+        for actor, status in [(None, 401), ("other-interviewer", 404), ("recruiter", 404), ("candidate", 404)]:
+            self.submit(route, body, actor=actor, status=status)
+        with self.connect() as conn:
+            conn.execute("update hirewise.staff_account_directory set deactivated_at = now() where user_id = %s",
+                         (self.fixture.users["interviewer"],))
+        self.submit(route, body, status=404)
+        with self.connect() as conn:
+            conn.execute("update hirewise.staff_account_directory set deactivated_at = null where user_id = %s",
+                         (self.fixture.users["interviewer"],))
+        self.submit(route, body)
+
+        for actor, status in [(None, 401), ("outside-recruiter", 404), ("interviewer", 403), ("candidate", 403)]:
+            self.request("GET", path + "/evaluation", actor=actor, status=status)
+        foreign_application = self.fixture.applications["design", "candidate"]
+        wrong_path = path.replace(str(self.fixture.applications["engineering", "candidate"]), str(foreign_application))
+        self.request("GET", wrong_path + "/evaluation", status=404)
+        with self.connect() as conn:
+            conn.execute("update hirewise.applications set status = 'rejected' where id = %s",
+                         (self.fixture.applications["engineering", "candidate"],))
+        self.assertIsNone(self.get(route)["evaluation"])
+        self.assertEqual(self.get(path + "/evaluation", actor="recruiter")["evaluation"]["state"], "submitted")
+        with self.connect() as conn:
+            conn.execute("delete from hirewise.recruiter_vacancy_assignments where recruiter_id = %s",
+                         (self.fixture.users["recruiter"],))
+        self.request("GET", path + "/evaluation", status=404)
+
+    def test_concurrent_retries_create_one_submission_and_lock_saved_revision(self):
+        booking, _, route, _ = self.ready()
+        self.recorded_start(booking)
+        saved = self.save_complete(route)
+        body = self.submission_body(saved)
+        request = ("POST", route + "/submit", body, "interviewer")
+        self.assertEqual(self.race(request, request), [200, 200])
+        receipt = self.submit(route, body)
+        with self.connect() as conn:
+            self.assertEqual(conn.execute("""
+                select evaluation_id, evaluation_revision from hirewise.interview_evaluation_submissions
+            """).fetchall(), [(UUID(receipt["evaluation_id"]), receipt["evaluation_revision"])])
+
+    def test_submit_and_draft_save_serialize_on_the_booking(self):
+        booking, _, route, _ = self.ready()
+        self.recorded_start(booking)
+        saved = self.save_complete(route)
+        payload = self.body(saved, entries=saved["evaluation"]["entries"])
+        payload["entries"][0]["notes"] = "Different evidence."
+        accepted, edited = self.race(
+            ("POST", route + "/submit", self.submission_body(saved), "interviewer"),
+            ("PUT", route, payload, "interviewer"),
+        )
+        self.assertEqual(sorted((accepted, edited)), [200, 409])
+        current = self.get(route)["evaluation"]
+        self.assertEqual((current["revision"], current["state"]), (1, "submitted") if accepted == 200 else (2, "draft"))
+
+    def test_reassignment_cannot_submit_an_earlier_assignments_draft(self):
+        booking, path, route, _ = self.ready()
+        body = self.submission_body(self.save_complete(route))
+        submitted, reassigned = self.race(
+            ("POST", route + "/submit", body, "interviewer"),
+            ("POST", path + "/reschedule", {
+                "expected_version": booking["version"], **self.fixture.booking(minutes=60, interviewer="other-interviewer"),
+            }, "recruiter"),
+        )
+        self.assertIn(submitted, (404, 409))
+        self.assertEqual(reassigned, 200)
+        self.submit(route, body, status=404)
+        self.assertIsNone(self.get(route, actor="other-interviewer")["evaluation"])
+        saved = self.save_complete(route, actor="other-interviewer")
+        self.recorded_start(booking)
+        receipt = self.submit(route, self.submission_body(saved), actor="other-interviewer")
+        self.assertEqual(receipt["assignment_revision"], 2)
+        self.assertEqual(receipt["evaluation_id"], saved["evaluation"]["id"])
+        # Force an out-of-band assignment change to exercise historical access rules.
+        with self.connect() as conn:
+            conn.execute("update hirewise.interviews set interviewer_id = %s, version = version + 1 where id = %s",
+                         (self.fixture.users["interviewer"], booking["id"]))
+        self.submit(route, self.submission_body(saved), actor="other-interviewer", status=404)
+        self.assertIsNone(self.get(route)["evaluation"])
+        self.assertFalse(self.get(route)["permissions"]["can_save"])
+        self.assertEqual(self.get(path + "/evaluation", actor="recruiter")["submission"], receipt)
+
+    def test_database_rejects_updates_deletes_appends_and_duplicate_records_after_submission(self):
+        booking, _, route, _ = self.ready()
+        self.recorded_start(booking)
+        saved = self.save_complete(route)
+        receipt = self.submit(route, self.submission_body(saved))
+        with self.connect() as conn:
+            changes = (
+                ("update hirewise.interview_evaluation_submissions set submitted_at = now()", ()),
+                ("delete from hirewise.interview_evaluation_submissions", ()),
+                ("delete from hirewise.interview_evaluation_entries", ()),
+                ("update hirewise.interview_evaluation_entries set notes = 'Changed notes'", ()),
+                ("""insert into hirewise.interview_evaluation_revisions (evaluation_id, revision)
+                    values (%s, 2)""", (receipt["evaluation_id"],)),
+                ("""insert into hirewise.interview_evaluation_entries (evaluation_id, revision, criterion_id, score, notes)
+                    values (%s, 1, %s, 0, 'Appended evidence')""", (receipt["evaluation_id"], uuid4())),
+                ("""insert into hirewise.interview_evaluation_submissions
+                    select * from hirewise.interview_evaluation_submissions""", ()),
+            )
+            for sql, args in changes:
+                with self.subTest(sql=sql), self.assertRaises(psycopg.IntegrityError), conn.transaction():
+                    conn.execute(sql, args)
+        self.assertEqual(self.get(route)["evaluation"]["entries"], saved["evaluation"]["entries"])

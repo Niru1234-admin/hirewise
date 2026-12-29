@@ -148,3 +148,109 @@ test('SCRUM-229/230 interviewer scoring preserves pinned materials, zero, and as
   await expect(notes).toHaveValue('')
   await expect(score).toHaveValue('')
 })
+
+
+test('SCRUM-231 confirms, retries and reviews a read-only completed evaluation', async ({ roleSession, seed }, info) => {
+  const recruiter = await roleSession('recruiter')
+  const interviewer = await roleSession('interviewer')
+  const vacancy = '/api/staff/recruiter/vacancies/' + seed.preparationVacancyId
+  const bookings = vacancy + '/applicants/' + seed.evaluationApplicationId + '/interviews'
+  const materials = vacancy + '/interview-plans/1/rounds/2/materials'
+  const start = Date.parse(seed.starts) + 7_200_000
+  const booking = await recruiter.request.post(bookings, {
+    headers: recruiterAuth,
+    data: { plan_version: 1, round_number: 2, interviewer_id: seed.users.interviewer,
+      starts_at: new Date(start).toISOString(), ends_at: new Date(start + 1_800_000).toISOString(),
+      location: 'Synthetic assessment room' },
+  })
+  expect(booking.status(), await booking.text()).toBe(201)
+  const { id, version } = await booking.json()
+  const bookingPath = bookings + '/' + id
+  const invitation = await recruiter.request.post(bookingPath + '/invite', {
+    headers: recruiterAuth, data: { expected_version: version },
+  })
+  expect(invitation.ok(), await invitation.text()).toBeTruthy()
+
+  const criteria = ['Fault diagnosis', 'Explaining choices'].map(label => ({
+    id: randomUUID(), label, description: 'Explain what the observations support.',
+    anchors: Array.from({ length: 6 }, (_, value) => ({ value, descriptor: label + ' evidence at level ' + value })),
+  }))
+  const draft = await recruiter.request.put(materials + '/draft', {
+    headers: recruiterAuth, data: { expected_revision: 0, criteria,
+      questions: [{ id: randomUUID(), text: traceQuestion, criterion_ids: criteria.map(criterion => criterion.id) }] },
+  })
+  expect(draft.ok(), await draft.text()).toBeTruthy()
+  const approval = await recruiter.request.post(materials + '/approve', {
+    headers: recruiterAuth, data: { expected_revision: 1 },
+  })
+  expect(approval.ok(), await approval.text()).toBeTruthy()
+  const released = await recruiter.request.post(bookingPath + '/materials/release', {
+    headers: recruiterAuth,
+    data: { expected_interview_version: (await invitation.json()).version, expected_preparation_revision: 0,
+      materials_version_id: (await approval.json()).id },
+  })
+  expect(released.ok(), await released.text()).toBeTruthy()
+
+  await recruiter.goto('/staff/recruiter')
+  await recruiter.getByRole('button', { name: 'Applicants', exact: true }).click()
+  await recruiter.getByRole('combobox', { name: 'Vacancy' }).selectOption(seed.preparationVacancyId)
+  await recruiter.getByRole('row', { name: /Other Example/ }).getByRole('button', { name: /View application/ }).click()
+  await recruiter.getByRole('button', { name: 'Interviews', exact: true }).click()
+  const review = recruiter.getByText('Completed evaluation', { exact: true })
+  await review.click()
+  await expect(recruiter.getByText('No evaluation has been submitted.')).toBeVisible()
+  await review.click()
+
+  await interviewer.goto('/staff/interviewer')
+  await openEvaluation(interviewer)
+  const confirm = interviewer.getByRole('checkbox', { name: 'I confirm that the assessment took place.' })
+  const submit = interviewer.getByRole('button', { name: 'Submit evaluation', exact: true })
+  const save = interviewer.getByRole('button', { name: 'Save evaluation draft' })
+  await expect(confirm).toBeDisabled()
+  const startRecorded = await interviewer.request.post('http://127.0.0.1:8017/__playwright/interviews/' + id + '/record-start')
+  expect(await startRecorded.json()).toEqual({ updated: true })
+  await interviewer.getByRole('button', { name: 'Reload evaluation' }).click()
+  await interviewer.getByLabel('Score for Fault diagnosis').selectOption('0')
+  await interviewer.getByLabel('Notes for Fault diagnosis').fill(traceNotes)
+  await save.click()
+  await expect(interviewer.getByText('Evaluation draft saved.', { exact: true })).toBeVisible()
+  await expect(confirm).toBeDisabled()
+  await expect(interviewer.getByLabel('Score for Explaining choices')).toHaveValue('')
+
+  await interviewer.getByLabel('Score for Explaining choices').selectOption('5')
+  await interviewer.getByLabel('Notes for Explaining choices').fill('Explained the trade-off and verified the outcome.')
+  await expect(confirm).toBeDisabled()
+  await save.click()
+  await expect(confirm).toBeEnabled()
+  await expect(submit).toBeDisabled()
+  await confirm.focus()
+  await confirm.press('Space')
+  await expect(confirm).toBeChecked()
+  await expect(submit).toBeEnabled()
+
+  await interviewer.route('**/evaluation/submit', async route => {
+    const first = await route.fetch()
+    expect(first.status()).toBe(200)
+    await route.abort()
+  }, { times: 1 })
+  await submit.click()
+  await expect(interviewer.getByRole('alert')).toContainText('Try submitting again')
+  await submit.click()
+  await expect(interviewer.getByRole('region', { name: 'Submitted evaluation' })).toBeVisible()
+  await expect(interviewer.getByText('0 / 5', { exact: false })).toBeVisible()
+  await expect(interviewer.getByRole('button', { name: 'Save evaluation draft' })).toHaveCount(0)
+  await expect(confirm).toHaveCount(0)
+  await interviewer.reload()
+  await openEvaluation(interviewer)
+  await expect(interviewer.getByText(traceNotes)).toBeVisible()
+  await expect(interviewer.getByRole('region', { name: 'Submitted evaluation' })).toContainText('Assessment confirmed')
+  await screenshot(interviewer, info, 'submitted-interview-evaluation')
+
+  await review.click()
+  const completed = recruiter.getByRole('region', { name: 'Submitted evaluation' })
+  await expect(completed).toContainText(traceNotes)
+  await expect(completed).toContainText('5 / 5')
+  await expect(recruiter.getByText(traceQuestion)).toBeVisible()
+  await expect(completed.getByRole('textbox')).toHaveCount(0)
+  await screenshot(recruiter, info, 'recruiter-completed-evaluation')
+})
