@@ -1,8 +1,11 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -54,8 +57,7 @@ class InterviewPreparationTests(TestCase):
         app = FastAPI()
         for router in (materials.router, preparation.router, scheduling.router):
             app.include_router(router)
-        self.client = TestClient(app)
-        self.addCleanup(self.client.close)
+        self.app = app
         patches = self.enterContext(ExitStack())
         for module in (staff, materials, scheduling):
             patches.enter_context(patch.object(module, "db_connection", self.connect))
@@ -63,6 +65,8 @@ class InterviewPreparationTests(TestCase):
         patches.enter_context(patch.dict(os.environ, {
             "SUPABASE_URL": "http://127.0.0.1:1", "SUPABASE_PUBLISHABLE_KEY": "synthetic",
         }))
+        self.clients = self.enterContext(ExitStack())
+        self.client = self.clients.enter_context(TestClient(self.app))
         self.round_path = self.materials_path()
         self.bookings = self.fixture.recruiter_path()
 
@@ -406,11 +410,45 @@ class InterviewPreparationTests(TestCase):
                      follow_up_version_id=manual_approval["latest_approval"]["id"])
         self.assertEqual(self.request("GET", path + "/materials")["released_follow_ups"]["questions"], [manual_question])
 
+    def start_generation(self, revision=0, *, job_id=None, path=None, actor="recruiter", status=202):
+        return self.request("POST", (path or self.round_path) + "/generate", {
+            "expected_revision": revision, "job_id": str(job_id or uuid4()),
+        }, actor=actor, status=status)
+
+    def wait_for_generation(self, job, *, path=None, actor="recruiter", timeout=5):
+        deadline = monotonic() + timeout
+        url = (path or self.round_path) + "/generate/" + job["id"]
+        while monotonic() < deadline:
+            result = self.request("GET", url, actor=actor)
+            if result["status"] != "running":
+                return result
+            sleep(0.03 if timeout < 10 else 2)
+        self.fail("The generation job did not finish")
+
+    def paused_generation(self):
+        entered, release = Event(), Event()
+        draft = SharedContent.model_validate(content())
+
+        async def generate(*_):
+            entered.set()
+            while not release.is_set():
+                await asyncio.sleep(0.01)
+            return draft, "synthetic"
+
+        return patch.object(materials, "generate_shared", side_effect=generate), entered, release
+
     def test_generation_rechecks_consent_after_dispatch_and_shared_generation_creates_draft(self):
         _, path = self.book()
         draft = content()
         with patch.object(materials, "generate_shared", return_value=(SharedContent.model_validate(draft), "synthetic")) as model:
-            generated = self.request("POST", self.round_path + "/generate", {"expected_revision": 0})
+            job = self.start_generation()
+            self.assertEqual(job["status"], "running")
+            receipt = self.wait_for_generation(job)
+            self.assertEqual(receipt["status"], "succeeded")
+            self.assertEqual(receipt["draft_revision"], 1)
+            self.assertEqual(self.start_generation(job_id=job["id"]), receipt)
+            self.assertEqual(self.start_generation(status=409)["code"], "stale_draft")
+            generated = self.request("GET", self.round_path)
             self.assertEqual(generated["status"], "draft")
             self.assertIsNone(generated["latest_approval"])
             self.assertEqual(model.call_args.args, ("Synthetic fixture", "Technical conversation v1", "interview"))
@@ -429,6 +467,189 @@ class InterviewPreparationTests(TestCase):
             }, status=409)
             self.assertEqual(response["code"], "ai_consent_required")
         self.assertIsNone(self.request("GET", path + "/follow-ups?materials_version_id=" + approved["id"])["draft"])
+
+    def test_generation_deduplicates_and_status_is_private_to_current_assigned_owner(self):
+        with self.connect() as connection:
+            connection.execute("""
+                insert into hirewise.recruiter_vacancy_assignments (vacancy_id, recruiter_id)
+                values (%s, %s)
+            """, (self.fixture.vacancies["engineering"], self.fixture.users["outside-recruiter"]))
+        blocked_model, entered, release = self.paused_generation()
+        with blocked_model as model, ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = list(pool.map(lambda _: self.start_generation(), range(2)))
+            try:
+                self.assertTrue(entered.wait(3))
+                self.assertEqual(jobs[0], jobs[1])
+                self.assertEqual(model.await_count, 1)
+                job = jobs[0]
+                self.assertEqual(self.start_generation(job_id=job["id"]), job)
+                self.assertEqual(self.start_generation(1, job_id=job["id"], status=409)["code"], "job_id_conflict")
+                self.assertEqual(self.start_generation(path=self.materials_path("design"), status=409)["code"],
+                                 "generation_busy")
+                for actor, status in ((None, 401), ("candidate", 403), ("interviewer", 403),
+                                      ("outside-recruiter", 404)):
+                    self.request("GET", self.round_path + "/generate/" + job["id"], actor=actor, status=status)
+                self.start_generation(actor=None, status=401)
+                self.start_generation(actor="interviewer", status=403)
+                self.start_generation(path=self.materials_path("design"), actor="outside-recruiter", status=404)
+                self.request("GET", self.materials_path(round_number=2) + "/generate/" + job["id"], status=404)
+            finally:
+                release.set()
+            self.assertEqual(self.wait_for_generation(job)["status"], "succeeded")
+
+    def test_generation_cannot_replace_a_newer_manual_draft_or_concurrent_approval(self):
+        blocked_model, entered, release = self.paused_generation()
+        manual = content()
+        with blocked_model:
+            job = self.start_generation()
+            try:
+                self.assertTrue(entered.wait(3))
+                self.request("PUT", self.round_path + "/draft", {"expected_revision": 0, **manual})
+            finally:
+                release.set()
+            self.assertEqual(self.wait_for_generation(job)["error"]["code"], "stale_draft")
+        self.assertEqual(self.start_generation(status=409)["code"], "stale_draft")
+
+        blocked_model, entered, release = self.paused_generation()
+        with blocked_model:
+            job = self.start_generation(1)
+            try:
+                self.assertTrue(entered.wait(3))
+                approved = self.request("POST", self.round_path + "/approve", {"expected_revision": 1})
+            finally:
+                release.set()
+            self.assertEqual(self.wait_for_generation(job)["error"]["code"], "stale_draft")
+
+        workspace = self.request("GET", self.round_path)
+        self.assertEqual(workspace["draft"]["questions"], manual["questions"])
+        self.assertEqual(workspace["draft"]["revision"], 1)
+        self.assertEqual(workspace["latest_approval"]["id"], approved["id"])
+
+    def test_generation_rechecks_saved_round(self):
+        blocked_model, entered, release = self.paused_generation()
+        with blocked_model:
+            job = self.start_generation()
+            try:
+                self.assertTrue(entered.wait(3))
+                with self.connect() as connection:
+                    connection.execute("""
+                        update hirewise.vacancy_interview_rounds r set title = 'Updated synthetic round'
+                        from hirewise.vacancy_interview_plan_versions p
+                        where p.id = r.plan_version_id and p.vacancy_id = %s and p.version = 1
+                          and r.round_number = 1
+                    """, (self.fixture.vacancies["engineering"],))
+            finally:
+                release.set()
+            self.assertEqual(self.wait_for_generation(job)["error"]["code"], "stale_draft")
+        self.assertIsNone(self.request("GET", self.round_path)["draft"])
+
+    def test_generation_rechecks_vacancy_description_and_recruiter_reassignment(self):
+        blocked_model, entered, release = self.paused_generation()
+        with blocked_model:
+            job = self.start_generation()
+            try:
+                self.assertTrue(entered.wait(3))
+                with self.connect() as connection:
+                    connection.execute("update hirewise.vacancies set description = %s where id = %s",
+                                       ("Updated synthetic vacancy", self.fixture.vacancies["engineering"]))
+            finally:
+                release.set()
+            self.assertEqual(self.wait_for_generation(job)["error"]["code"], "stale_draft")
+
+        blocked_model, entered, release = self.paused_generation()
+        with blocked_model:
+            job = self.start_generation()
+            try:
+                self.assertTrue(entered.wait(3))
+                with self.connect() as connection:
+                    connection.execute("""
+                        update hirewise.recruiter_vacancy_assignments set recruiter_id = %s
+                        where vacancy_id = %s and recruiter_id = %s
+                    """, (self.fixture.users["outside-recruiter"], self.fixture.vacancies["engineering"],
+                          self.fixture.users["recruiter"]))
+                job_path = self.round_path + "/generate/" + job["id"]
+                self.request("GET", job_path, status=404)
+                self.request("GET", job_path, actor="outside-recruiter", status=404)
+            finally:
+                release.set()
+            deadline = monotonic() + 5
+            while self.app.state.interview_generation_jobs.active is not None and monotonic() < deadline:
+                sleep(0.03)
+            self.assertIsNone(self.app.state.interview_generation_jobs.active)
+        self.assertIsNone(self.request("GET", self.round_path, actor="outside-recruiter")["draft"])
+
+    def test_generation_timeout_retry_and_restart(self):
+        with patch.object(materials, "generate_shared", side_effect=ai.DraftTimedOut()):
+            job = self.start_generation()
+            receipt = self.wait_for_generation(job)
+            self.assertEqual(receipt["error"]["code"], "generation_timeout")
+            self.assertEqual(self.start_generation(job_id=job["id"]), receipt)
+        self.assertIsNone(self.request("GET", self.round_path)["draft"])
+
+        entered, stopped = Event(), Event()
+
+        async def interrupted(*_):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        with patch.object(materials, "generate_shared", side_effect=interrupted):
+            pending = self.start_generation()
+            self.assertTrue(entered.wait(3))
+            self.clients.close()
+            self.assertTrue(stopped.is_set())
+
+        self.client = self.clients.enter_context(TestClient(self.app))
+        self.request("GET", self.round_path + "/generate/" + pending["id"], status=404)
+        self.assertIsNone(self.request("GET", self.round_path)["draft"])
+        with patch.object(materials, "generate_shared", return_value=(SharedContent.model_validate(content()), "synthetic")):
+            self.assertEqual(self.wait_for_generation(self.start_generation())["status"], "succeeded")
+        self.clients.close()
+        self.client = self.clients.enter_context(TestClient(self.app))
+        self.assertEqual(self.request("GET", self.round_path)["draft"]["revision"], 1)
+
+    @skipUnless(os.getenv("HIREWISE_TEST_LIVE_SHARED_GENERATION") == "1", "Explicit live loopback Ollama trial")
+    def test_live_cpu_shared_generation_saves_reviewable_draft_only(self):
+        port = int(os.environ["HIREWISE_TEST_OLLAMA_PORT"])
+        self.assertTrue(1 <= port <= 65535)
+        url = f"http://127.0.0.1:{port}"
+        description = (
+            "TEST ONLY. Fictional role-play vacancy. Review test traces, isolate faults and explain engineering "
+            "trade-offs. Use SQL to inspect test-run records when investigating flaky tests. Python and SQL are "
+            "preferred for this synthetic role."
+        )
+        with self.connect() as connection:
+            connection.execute("update hirewise.vacancies set description = %s where id = %s",
+                               (description, self.fixture.vacancies["engineering"]))
+            connection.execute("""
+                update hirewise.vacancy_interview_rounds r set title = 'Technical interview'
+                from hirewise.vacancy_interview_plan_versions p
+                where p.id = r.plan_version_id and p.vacancy_id = %s and p.version = 1 and r.round_number = 1
+            """, (self.fixture.vacancies["engineering"],))
+        booking, path = self.book()
+        started = monotonic()
+        with patch.object(ai, "LOCAL_CHAT", url + "/api/chat"):
+            job = self.start_generation()
+            receipt = self.wait_for_generation(job, timeout=ai.SHARED_GENERATION_SECONDS + 25)
+        elapsed = monotonic() - started
+        self.assertEqual(receipt["status"], "succeeded", receipt)
+        self.assertLess(elapsed, ai.SHARED_GENERATION_SECONDS)
+        workspace = self.request("GET", self.round_path)
+        self.assertEqual(workspace["status"], "draft")
+        self.assertEqual(workspace["draft"]["revision"], 1)
+        self.assertEqual(workspace["draft"]["source"], "ollama")
+        self.assertIsNone(workspace["latest_approval"])
+        self.assertEqual(self.request("GET", self.round_path + "/versions"), [])
+        self.assertIsNone(self.request("GET", path + "/materials")["release"])
+        self.assertEqual(self.request("GET", path + "/materials")["booking"]["interview_version"], booking["version"])
+        with httpx.Client(trust_env=False, timeout=3) as client:
+            running = client.get(url + "/api/ps").raise_for_status().json()["models"]
+        models = [model for model in running if model["model"] == workspace["draft"]["model"]]
+        self.assertTrue(models and all(model["size_vram"] == 0 for model in models))
+        print(f"Live CPU draft saved in {elapsed:.2f}s, {len(workspace['draft']['criteria'])} criteria, "
+              f"{len(workspace['draft']['questions'])} questions", flush=True)
 
     def test_scope_validation_private_tables_and_no_retrospective_release(self):
         booking, path = self.book()

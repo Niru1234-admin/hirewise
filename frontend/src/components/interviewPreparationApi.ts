@@ -48,6 +48,12 @@ export type MaterialsWorkspace = {
   draft: (Content & { revision: number; source: Source; model: string | null }) | null
   latest_approval: ApprovedMaterials | null
 }
+export type GenerationJob = {
+  id: string
+  status: 'running' | 'succeeded' | 'failed'
+  draft_revision: number | null
+  error: { code: string; message: string } | null
+}
 export type Release = {
   revision: number
   materials_version_id: string

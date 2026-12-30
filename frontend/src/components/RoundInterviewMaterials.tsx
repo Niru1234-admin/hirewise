@@ -5,6 +5,7 @@ import {
   type MaterialsCopySource, type MaterialsWorkspace, type Scale, type VersionSummary,
 } from './interviewPreparationApi'
 import { useCandidateResource } from './useCandidateResource'
+import { useSharedDraftGeneration } from './useSharedDraftGeneration'
 
 function newCriterion(scale: Scale): Criterion {
   return {
@@ -48,6 +49,7 @@ function ReadyMaterials({ initial, path, token, reload, onSaved }: {
   const [openedVersion, setOpenedVersion] = useState<ApprovedMaterials | null>(null)
   const [copySources, setCopySources] = useState<MaterialsCopySource[] | null>(null)
   const [copySource, setCopySource] = useState('')
+  const generation = useSharedDraftGeneration(path, token)
   const expectedRevision = workspace.draft?.revision ?? 0
   const dirty = working !== workspace.draft
 
@@ -111,12 +113,10 @@ function ReadyMaterials({ initial, path, token, reload, onSaved }: {
         const criteria = [newCriterion(workspace.scale)]
         setWorking({ criteria, questions: [newQuestion(criteria)] })
       }}>Start manual draft</button>}
-      <button type="button" className="staff-button" disabled={busy} onClick={() => {
-        if (working && !window.confirm('Replace the current draft with generated materials?')) return
-        void run(async () => accept(await preparationRequest<MaterialsWorkspace>(
-          path + '/generate', token, 'POST', { expected_revision: expectedRevision },
-        ), 'Generated a draft for review.'))
-      }}>Generate shared draft</button>
+      <button type="button" className="staff-button" disabled={busy || generation.running} onClick={() => {
+        if (workspace.draft && !window.confirm('Generate a replacement for the saved draft?')) return
+        void run(() => generation.start(expectedRevision))
+      }}>{generation.error ? 'Retry generation' : 'Generate shared draft'}</button>
       <button type="button" className="staff-button" disabled={busy} onClick={() => {
         if (!dirty || window.confirm('Discard unsaved materials and reload?')) reload()
       }}>Reload materials</button>
@@ -125,6 +125,19 @@ function ReadyMaterials({ initial, path, token, reload, onSaved }: {
         Find approved materials to copy
       </button>
     </div>
+    {generation.running && !generation.paused &&
+      <p role="status" className="staff-feedback">Generating shared materials. You can continue preparing a manual draft.</p>}
+    {generation.paused && <div className="staff-inline-actions">
+      <p role="alert" className="staff-feedback staff-feedback--error">Could not check generation status.</p>
+      <button type="button" className="staff-button" onClick={generation.resume}>Resume status checks</button>
+    </div>}
+    {generation.success && <div className="staff-inline-actions">
+      <p role="status" className="staff-feedback">Generated a draft for review.</p>
+      <button type="button" className="staff-button" disabled={busy} onClick={() => {
+        if (!dirty || window.confirm('Discard unsaved materials and open the saved draft?')) reload()
+      }}>Open generated draft</button>
+    </div>}
+    {generation.error && <p role="alert" className="staff-feedback staff-feedback--error">{generation.error}</p>}
     {copySources?.length === 0 && <p>No approved materials from another saved round in this vacancy.</p>}
     {copySources && copySources.length > 0 && <div className="staff-form">
       <label>Source for the new draft
@@ -235,5 +248,5 @@ export default function RoundInterviewMaterials({ path, token, onSaved }: {
     <p role="alert">Couldn’t load shared materials.</p>
     <button type="button" className="staff-button" onClick={retry}>Try again</button>
   </div>
-  return <ReadyMaterials initial={state.data} path={path} token={token} reload={retry} onSaved={onSaved} />
+  return <ReadyMaterials key={path} initial={state.data} path={path} token={token} reload={retry} onSaved={onSaved} />
 }

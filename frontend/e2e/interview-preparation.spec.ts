@@ -1,4 +1,67 @@
-import { expect, test } from './interview-fixtures'
+import { expect, screenshot, test } from './interview-fixtures'
+
+test('shared generation resumes polling, supports retry, and keeps manual work and approval separate', async ({ roleSession, seed }, info) => {
+  const recruiter = await roleSession('recruiter')
+  const path = '/api/staff/recruiter/vacancies/' + seed.preparationVacancyId
+  const materialsPath = path + '/interview-plans/1/rounds/1/materials'
+  const start = Date.parse(seed.starts) + 240 * 60_000
+  const booked = await recruiter.request.post(path + '/applicants/' + seed.preparationApplicationId + '/interviews', {
+    headers: { Authorization: 'Bearer recruiter' },
+    data: {
+      plan_version: 1, round_number: 1, interviewer_id: seed.users.interviewer,
+      starts_at: new Date(start).toISOString(), ends_at: new Date(start + 30 * 60_000).toISOString(),
+      location: 'Synthetic interview room',
+    },
+  })
+  expect(booked.status()).toBe(201)
+
+  await recruiter.goto('/staff/recruiter')
+  await recruiter.getByRole('button', { name: 'Applicants', exact: true }).click()
+  await recruiter.getByRole('combobox', { name: 'Vacancy' }).selectOption(seed.preparationVacancyId)
+  await recruiter.getByRole('row', { name: /Candidate Example/ })
+    .getByRole('button', { name: /View application/ }).click()
+  await recruiter.getByRole('button', { name: 'Interviews', exact: true }).click()
+  await recruiter.getByText('Interview preparation', { exact: true }).click()
+  const openMaterials = recruiter.getByRole('button', { name: 'Shared materials for this round' })
+  await openMaterials.click()
+
+  const pending = recruiter.getByText('Generating shared materials.', { exact: false })
+  const generate = recruiter.getByRole('button', { name: 'Generate shared draft' })
+  const accepted = recruiter.waitForResponse(response =>
+    new URL(response.url()).pathname === materialsPath + '/generate' &&
+    response.request().method() === 'POST')
+  await generate.click()
+  expect((await accepted).status()).toBe(202)
+  await expect(generate).toBeDisabled()
+  await expect(pending).toBeVisible()
+  await openMaterials.click()
+  await expect(pending).toHaveCount(0)
+  await openMaterials.click()
+  await expect(pending).toBeVisible()
+
+  const lab = 'http://127.0.0.1:8017/__playwright/shared-generation/'
+  expect((await recruiter.request.post(lab + 'timeout')).ok()).toBeTruthy()
+  await expect(recruiter.getByRole('alert')).toHaveText('Generation took too long. Try again or prepare it manually.')
+  await expect(recruiter.getByText('No draft yet')).toBeVisible()
+  await screenshot(recruiter, info, 'shared-generation-timeout')
+
+  expect((await recruiter.request.post(lab + 'wait')).ok()).toBeTruthy()
+  await recruiter.getByRole('button', { name: 'Retry generation' }).click()
+  await expect(pending).toBeVisible()
+  await recruiter.getByRole('button', { name: 'Start manual draft' }).click()
+  await recruiter.getByLabel('Criterion 1 name').fill('Unsaved manual work')
+  expect((await recruiter.request.post(lab + 'succeeded')).ok()).toBeTruthy()
+  await expect(recruiter.getByText('Generated a draft for review.')).toBeVisible()
+  await expect(recruiter.getByLabel('Criterion 1 name')).toHaveValue('Unsaved manual work')
+  await expect(recruiter.getByText('Materials pending release.')).toBeVisible()
+  await screenshot(recruiter, info, 'shared-generation-ready-manual-edits')
+  recruiter.once('dialog', dialog => dialog.accept())
+  await recruiter.getByRole('button', { name: 'Open generated draft' }).click()
+  await expect(recruiter.getByLabel('Criterion 1 name')).toHaveValue('Generated evidence')
+  await expect(recruiter.getByText('Draft awaiting approval')).toBeVisible()
+  await expect(recruiter.getByRole('button', { name: 'Approve materials', exact: true })).toBeEnabled()
+  await expect(recruiter.getByText('Materials pending release.')).toBeVisible()
+})
 
 test('a recruiter prepares and releases approved manual materials for an existing booking', async ({ roleSession, seed }) => {
   const recruiter = await roleSession('recruiter')

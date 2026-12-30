@@ -105,6 +105,22 @@ class RevisionRequest(Input):
     expected_revision: Revision
 
 
+class GenerateMaterials(RevisionRequest):
+    job_id: UUID
+
+
+class GenerationProblem(BaseModel):
+    code: str
+    message: str
+
+
+class GenerationJob(BaseModel):
+    id: UUID
+    status: Literal["running", "succeeded", "failed"]
+    draft_revision: int | None = None
+    error: GenerationProblem | None = None
+
+
 class SaveMaterials(SharedContent, RevisionRequest):
     pass
 

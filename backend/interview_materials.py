@@ -1,6 +1,7 @@
 """Recruiter workflows for the shared questions and rubric of a saved round."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import logging
 from uuid import UUID
 
@@ -11,13 +12,15 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from starlette.concurrency import run_in_threadpool
 
 from account import Account
 from cv_uploads import db_connection
-from interview_ai import DraftUnavailable, generate_shared
+from interview_ai import DraftTimedOut, DraftUnavailable, ModelBusy, generate_shared
+from interview_generation_jobs import GenerationFailure, JobScope, generation_lifespan
 from interview_materials_models import (
-    SCALE, SCALE_ID, ApprovedMaterials, CopyMaterials, MaterialCopySource, MaterialsWorkspace,
-    MaterialVersionSummary, RevisionRequest, SaveMaterials, SharedContent,
+    SCALE, SCALE_ID, ApprovedMaterials, CopyMaterials, GenerateMaterials, GenerationJob, MaterialCopySource,
+    MaterialsWorkspace, MaterialVersionSummary, RevisionRequest, SaveMaterials, SharedContent,
 )
 from staff import require_recruiter
 from vacancy_criteria import PRIVATE_HEADERS, read_assigned_description
@@ -71,7 +74,7 @@ class PrivatePreparationRoute(APIRoute):
         return private_handle
 
 
-router = APIRouter(route_class=PrivatePreparationRoute, tags=["interview-materials"])
+router = APIRouter(route_class=PrivatePreparationRoute, tags=["interview-materials"], lifespan=generation_lifespan)
 
 
 @contextmanager
@@ -249,29 +252,100 @@ def copy_materials(vacancy_id: UUID, plan_version: int, round_number: int, reque
         return material_workspace(connection, saved_round)
 
 
-@router.post(MATERIALS_PATH + "/generate", response_model=MaterialsWorkspace)
-def generate_materials(vacancy_id: UUID, plan_version: int, round_number: int, request: RevisionRequest,
-                       recruiter: Account = Depends(require_recruiter)):
+@dataclass(frozen=True)
+class GenerationOrigin:
+    saved_round: dict
+    description: str
+    revision: int
+    latest_approval: UUID | None
+
+
+def generation_origin(connection, job_scope: JobScope, *, write=False):
+    saved_round, description = round_context(connection, *job_scope, write=write)
+    scope = round_scope(saved_round)
+    draft = one(connection, DRAFT_SQL, scope)
+    approval = one(connection, """
+        select id from hirewise.interview_material_versions
+        where plan_version_id = %s and round_number = %s order by version desc limit 1
+    """, scope)
+    return GenerationOrigin(saved_round, description, draft["revision"] if draft else 0,
+                            approval["id"] if approval else None), draft
+
+
+def read_generation_origin(job_scope: JobScope):
     with preparation_transaction() as connection:
-        saved_round, description = round_context(connection, recruiter.id, vacancy_id, plan_version, round_number)
-        require_revision(one(connection, DRAFT_SQL, round_scope(saved_round)), request.expected_revision)
-    if not description.strip() or len(description) > 12_000:
-        raise fail(422, "invalid_description", "A vacancy description of up to 12,000 characters is required.")
-    try:
-        content, model = generate_shared(description, saved_round["title"], saved_round["kind"])
-    except DraftUnavailable:
-        raise generation_failed() from None
+        origin, _ = generation_origin(connection, job_scope)
+        return origin
+
+
+def save_generated_draft(job_scope: JobScope, origin: GenerationOrigin, content: SharedContent, model: str) -> int:
     with preparation_transaction() as connection:
-        current_round, current_description = round_context(
-            connection, recruiter.id, vacancy_id, plan_version, round_number, write=True,
-        )
-        scope = round_scope(current_round)
-        draft = one(connection, DRAFT_SQL, scope)
-        require_revision(draft, request.expected_revision)
-        if current_description != description or current_round != saved_round:
+        current, draft = generation_origin(connection, job_scope, write=True)
+        if current != origin:
             raise draft_changed()
-        save_draft(connection, scope, content, draft, recruiter.id, "ollama", model)
-        return material_workspace(connection, current_round)
+        scope = round_scope(current.saved_round)
+        save_draft(connection, scope, content, draft, job_scope[0], "ollama", model)
+        return one(connection, DRAFT_SQL, scope)["revision"]
+
+
+async def run_shared_generation(job_scope: JobScope, origin: GenerationOrigin) -> int:
+    try:
+        content, model = await generate_shared(
+            origin.description, origin.saved_round["title"], origin.saved_round["kind"],
+        )
+        return await run_in_threadpool(save_generated_draft, job_scope, origin, content, model)
+    except DraftTimedOut:
+        raise GenerationFailure("generation_timeout", "Generation took too long. Try again or prepare it manually.") from None
+    except ModelBusy:
+        raise GenerationFailure("generation_busy", "Another generation is running. Try again shortly.") from None
+    except DraftUnavailable:
+        error = generation_failed().detail
+        raise GenerationFailure(error["code"], error["message"]) from None
+    except HTTPException as error:
+        if error.status_code in (403, 404, 409):
+            raise GenerationFailure(
+                "stale_draft", "The draft, approval, or vacancy access changed. Reload materials before trying again.",
+            ) from None
+        raise GenerationFailure(
+            "preparation_unavailable", "Could not save the generated draft. Try again or prepare it manually.",
+        ) from None
+
+
+@router.post(MATERIALS_PATH + "/generate", status_code=202, response_model=GenerationJob)
+async def generate_materials(vacancy_id: UUID, plan_version: int, round_number: int,
+                             generation: GenerateMaterials, request: Request,
+                             recruiter: Account = Depends(require_recruiter)):
+    job_scope = recruiter.id, vacancy_id, plan_version, round_number
+    origin = await run_in_threadpool(read_generation_origin, job_scope)
+    jobs = request.app.state.interview_generation_jobs
+    try:
+        existing = jobs.existing(job_scope, generation.job_id, generation.expected_revision)
+    except GenerationFailure as error:
+        raise fail(409, error.problem.code, error.problem.message) from None
+    if existing is not None:
+        return existing
+    if origin.revision != generation.expected_revision:
+        raise draft_changed()
+    if not origin.description.strip() or len(origin.description) > 12_000:
+        raise fail(422, "invalid_description", "A vacancy description of up to 12,000 characters is required.")
+    return jobs.start(job_scope, generation.job_id, generation.expected_revision,
+                      lambda: run_shared_generation(job_scope, origin))
+
+
+def authorize_generation_read(job_scope: JobScope):
+    with preparation_transaction() as connection:
+        round_context(connection, *job_scope)
+
+
+@router.get(MATERIALS_PATH + "/generate/{job_id}", response_model=GenerationJob)
+async def read_generation(vacancy_id: UUID, plan_version: int, round_number: int, job_id: UUID, request: Request,
+                          recruiter: Account = Depends(require_recruiter)):
+    job_scope = recruiter.id, vacancy_id, plan_version, round_number
+    await run_in_threadpool(authorize_generation_read, job_scope)
+    job = request.app.state.interview_generation_jobs.read(job_scope, job_id)
+    if job is None:
+        raise fail(404, "generation_not_found", "Generation status is unavailable. Reload materials before retrying.")
+    return job
 
 
 @router.post(MATERIALS_PATH + "/approve", response_model=ApprovedMaterials)

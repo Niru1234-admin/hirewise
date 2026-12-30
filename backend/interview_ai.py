@@ -1,5 +1,6 @@
 """Bounded local generation of drafts for the recruiter to review."""
 
+import asyncio
 import json
 import os
 import re
@@ -20,11 +21,20 @@ from interview_materials_models import (
 LOCAL_CHAT = "http://127.0.0.1:11434/api/chat"
 MODEL_SLOT = BoundedSemaphore(1)
 MAX_REPLY_BYTES = 65_536
+SHARED_GENERATION_SECONDS = 360
 CONTACT_DETAIL = re.compile(r"@|https?://|www\.|\b\+?\d[\d .()-]{7,}\d\b", re.IGNORECASE)
 DispatchGuard = Callable[[], AbstractContextManager[None]]
 
 
 class DraftUnavailable(Exception):
+    pass
+
+
+class DraftTimedOut(DraftUnavailable):
+    pass
+
+
+class ModelBusy(DraftUnavailable):
     pass
 
 
@@ -60,7 +70,7 @@ PROMPT = (
 )
 
 
-def model_request(schema, instructions, context, guard: DispatchGuard | None = None):
+def model_payload(schema, instructions, context):
     model = os.getenv("HIREWISE_INTERVIEW_OLLAMA_MODEL", "qwen3:4b").strip() or "qwen3:4b"
     payload = json.dumps({
         "model": model, "stream": False, "think": False, "format": schema.model_json_schema(),
@@ -70,6 +80,24 @@ def model_request(schema, instructions, context, guard: DispatchGuard | None = N
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
         ],
     }).encode()
+    return payload, model
+
+
+def model_proposal(schema, reply):
+    envelope = json.loads(reply)
+    if envelope["done"] is not True or envelope.get("done_reason") == "length":
+        raise DraftUnavailable()
+    return schema.model_validate_json(envelope["message"]["content"])
+
+
+def append_reply(reply, chunk):
+    if len(reply) + len(chunk) > MAX_REPLY_BYTES:
+        raise DraftUnavailable()
+    reply.extend(chunk)
+
+
+def model_request(schema, instructions, context, guard: DispatchGuard | None = None):
+    payload, model = model_payload(schema, instructions, context)
 
     def body():
         # Keep the authorization locks through the single request body write.
@@ -90,13 +118,35 @@ def model_request(schema, instructions, context, guard: DispatchGuard | None = N
                 response.raise_for_status()
                 reply = bytearray()
                 for chunk in response.iter_bytes(chunk_size=4096):
-                    if len(reply) + len(chunk) > MAX_REPLY_BYTES or monotonic() > deadline:
+                    if monotonic() > deadline:
                         raise DraftUnavailable()
-                    reply.extend(chunk)
-        envelope = json.loads(reply)
-        if envelope["done"] is not True or envelope.get("done_reason") == "length":
-            raise DraftUnavailable()
-        return schema.model_validate_json(envelope["message"]["content"]), model
+                    append_reply(reply, chunk)
+        return model_proposal(schema, reply), model
+    except (httpx.HTTPError, KeyError, ValueError, TypeError) as error:
+        raise DraftUnavailable() from error
+    finally:
+        MODEL_SLOT.release()
+
+
+async def shared_model_request(instructions, context):
+    payload, model = model_payload(ProposedMaterials, instructions, context)
+    if not MODEL_SLOT.acquire(blocking=False):
+        raise ModelBusy()
+    try:
+        async with asyncio.timeout(SHARED_GENERATION_SECONDS):
+            async with httpx.AsyncClient(
+                trust_env=False, timeout=httpx.Timeout(SHARED_GENERATION_SECONDS, connect=3, write=5),
+            ) as client:
+                async with client.stream(
+                    "POST", LOCAL_CHAT, content=payload, headers={"Content-Type": "application/json"},
+                ) as response:
+                    response.raise_for_status()
+                    reply = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=4096):
+                        append_reply(reply, chunk)
+            return model_proposal(ProposedMaterials, reply), model
+    except (TimeoutError, httpx.TimeoutException) as error:
+        raise DraftTimedOut() from error
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as error:
         raise DraftUnavailable() from error
     finally:
@@ -110,9 +160,8 @@ def questions_from_model(proposed, ids):
     ]
 
 
-def generate_shared(description, round_title, round_kind):
-    proposed, model = model_request(
-        ProposedMaterials,
+async def generate_shared(description, round_title, round_kind):
+    proposed, model = await shared_model_request(
         "Draft shared questions and criteria from explicit role requirements. Each criterion has six anchor objects, "
         "in order from 0 (no evidence after an opportunity) through 5 (exceptional). Each object has an integer "
         "value and one distinct, observable behavior written as plain text in descriptor. Do not embed JSON "

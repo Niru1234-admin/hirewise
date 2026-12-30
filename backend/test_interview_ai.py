@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import contextmanager
 import json
 from unittest import TestCase
@@ -11,11 +12,18 @@ from interview_materials_models import CandidateFact
 
 
 class InterviewAiTests(TestCase):
+    @contextmanager
     def client_patch(self, handler):
-        client = httpx.Client
-        return patch.object(ai.httpx, "Client", side_effect=lambda **settings: client(
-            transport=httpx.MockTransport(handler), **settings,
-        ))
+        client, async_client = httpx.Client, httpx.AsyncClient
+        with (
+            patch.object(ai.httpx, "Client", side_effect=lambda **settings: client(
+                transport=httpx.MockTransport(handler), **settings,
+            )),
+            patch.object(ai.httpx, "AsyncClient", side_effect=lambda **settings: async_client(
+                transport=httpx.MockTransport(handler), **settings,
+            )),
+        ):
+            yield
 
     def test_preparation_uses_structured_loopback_payload_and_guard(self):
         events = []
@@ -99,15 +107,16 @@ class InterviewAiTests(TestCase):
             })
 
         with self.client_patch(model):
-            content, _ = ai.generate_shared("Investigate defects", "Technical interview", "interview")
+            args = ("Investigate defects", "Technical interview", "interview")
+            content, _ = asyncio.run(ai.generate_shared(*args))
             self.assertEqual([anchor.model_dump() for anchor in content.criteria[0].anchors], anchors)
             self.assertEqual(content.questions[0].criterion_ids, [content.criteria[0].id])
             anchors[0]["descriptor"] = '{"anchor":"0","description":"No evidence"}'
             with self.assertRaises(ai.DraftUnavailable):
-                ai.generate_shared("Investigate defects", "Technical interview", "interview")
+                asyncio.run(ai.generate_shared(*args))
             anchors[0]["descriptor"] = anchors[1]["descriptor"]
             with self.assertRaises(ai.DraftUnavailable):
-                ai.generate_shared("Investigate defects", "Technical interview", "interview")
+                asyncio.run(ai.generate_shared(*args))
 
     def test_rejects_malformed_oversized_incomplete_and_timed_out_generation(self):
         def timeout(_):
@@ -123,4 +132,27 @@ class InterviewAiTests(TestCase):
         )
         for handler in cases:
             with self.subTest(handler=handler), self.client_patch(handler), self.assertRaises(ai.DraftUnavailable):
-                ai.generate_shared("Valid role description", "Round", "interview")
+                asyncio.run(ai.generate_shared("Valid role description", "Round", "interview"))
+
+    def test_shared_deadline_is_absolute_and_releases_slot_even_with_regular_chunks(self):
+        class SlowReply(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                while True:
+                    await asyncio.sleep(0.01)
+                    yield b"x" * 4096
+
+        async def run():
+            with self.assertRaises(ai.DraftTimedOut):
+                await ai.generate_shared("Valid role description", "Round", "interview")
+            self.assertTrue(ai.MODEL_SLOT.acquire(blocking=False))
+            try:
+                with self.assertRaises(ai.ModelBusy):
+                    await ai.generate_shared("Valid role description", "Round", "interview")
+            finally:
+                ai.MODEL_SLOT.release()
+
+        with (
+            patch.object(ai, "SHARED_GENERATION_SECONDS", 0.05),
+            self.client_patch(lambda _: httpx.Response(200, stream=SlowReply())),
+        ):
+            asyncio.run(run())

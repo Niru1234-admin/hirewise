@@ -1,10 +1,14 @@
 """Loopback test server for browser tests against the real API and fresh PostgreSQL."""
 
+import asyncio
 import os
-from uuid import UUID
+from threading import Event
+from uuid import UUID, uuid4
 
 import uvicorn
 
+from interview_ai import DraftTimedOut
+from interview_materials_models import SharedContent
 from interview_notifications import DeliveryError, deliver_one
 from interview_test_support import FakeEmailProvider, SchedulingFixture, isolated_database
 from screening_test_support import private_storage_stub, scanner_stub, seed_screening
@@ -23,7 +27,38 @@ def main():
         from unittest.mock import patch
 
         import account
+        import interview_materials
         from cv_uploads import db_connection
+
+        generation_ready = Event()
+        generation_outcome = "succeeded"
+
+        async def generate_synthetic_shared(*_):
+            while not generation_ready.is_set():
+                await asyncio.sleep(0.01)
+            if generation_outcome == "timeout":
+                raise DraftTimedOut()
+            criterion_id = uuid4()
+            return SharedContent(
+                questions=[{"id": uuid4(), "text": "How did you test the hypothesis?", "criterion_ids": [criterion_id]}],
+                criteria=[{
+                    "id": criterion_id, "label": "Generated evidence", "description": "Tests a claim with observations.",
+                    "anchors": [{"value": score, "descriptor": f"Observable behavior at score {score}."}
+                                for score in range(6)],
+                }],
+            ), "synthetic"
+
+        @app.post("/__playwright/shared-generation/{outcome}", include_in_schema=False)
+        def finish_shared_generation(outcome: str):
+            nonlocal generation_outcome
+            if outcome == "wait":
+                generation_ready.clear()
+            elif outcome in {"succeeded", "timeout"}:
+                generation_outcome = outcome
+                generation_ready.set()
+            else:
+                raise ValueError("Unsupported synthetic generation outcome")
+            return {"outcome": outcome}
 
         def seed_fixtures():
             with db_connection() as connection:
@@ -49,6 +84,7 @@ def main():
         @app.post("/__playwright/reset", include_in_schema=False)
         def reset_fixtures():
             nonlocal fixture
+            generation_ready.clear()
             fixture = seed_fixtures()
             return test_fixtures()
 
@@ -75,6 +111,7 @@ def main():
 
         with (
             patch.object(account.httpx, "get", side_effect=fake_auth),
+            patch.object(interview_materials, "generate_shared", side_effect=generate_synthetic_shared),
             private_storage_stub(),
             scanner_stub(),
         ):
