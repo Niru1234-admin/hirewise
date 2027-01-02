@@ -57,10 +57,27 @@ UNCERTAIN_LABELS = re.compile(
 LIST_SEPARATOR = re.compile(r"[,;|•]")
 
 SKILL_HEADING = re.compile(
-    r"^(?:(?:(?:technical|professional|core|relevant|key|soft|hard) )?skills"
+    r"^(?:(?:(?:technical|professional|core|relevant|key|soft|hard|programming) )?skills"
+    r"|programming languages"
     r"|(?:core |technical )?competencies|tools (?:and|&) technologies"
     r"|technologies (?:and|&) frameworks|technical expertise)\s*(?::\s*|$)"
 )
+SKILL_GROUP_LABELS = {
+    normalized_text(label) for label in (
+        "languages", "tech stack", "programming & development", "data science & ai",
+        "cloud & mlops", "management & operations", "communication & collaboration",
+    )
+}
+SKILL_VALUE_PREFIXES = {
+    normalized_text(label) for label in (
+        "languages", "programming languages", "technologies", "tools", "frameworks",
+        "libraries", "databases", "database systems", "languages & frameworks",
+        "tools & libraries", "core skills", "frameworks & tools", "applications",
+        "platforms", "practices", "proficient", "experience",
+    )
+}
+SKILL_AND_PREFIXES = {normalized_text("proficient"), normalized_text("experience")}
+SKILL_COLUMN_SEPARATOR = re.compile(r"\t+| {2,}")
 OTHER_SECTION = re.compile(
     r"(?:summary|profile|about me|work history|employment(?: history)?|"
     r"(?:work |professional |relevant )?experience|(?:selected |personal )?projects|"
@@ -110,26 +127,79 @@ def is_skill_heading(text: str) -> bool:
     return SKILL_HEADING.match(normalized_text(text)) is not None
 
 
+def _clean_skill_cell(cell: str) -> str:
+    text = normalized_text(cell)
+    return re.sub(r"^(?:[•●▪◦‣*–—-]\s*|\d+[.)]\s+)", "", text)
+
+
+def _skill_cell_labels(cell: str) -> set[str]:
+    text = _clean_skill_cell(cell)
+    if not text or text in SKILL_GROUP_LABELS:
+        return set()
+
+    combined_language_field = re.match(
+        r"^languages?\s+(?=(?:proficient|experience):)(.*)$", text
+    )
+    if combined_language_field:
+        text = combined_language_field.group(1)
+
+    tech_stack_value = re.match(r"^tech stack\s+(.+)$", text)
+    if tech_stack_value:
+        text = tech_stack_value.group(1)
+
+    if ":" in text:
+        prefix, value = text.split(":", 1)
+        prefix = normalized_text(prefix)
+        if not value.strip():
+            return set()
+        if prefix not in SKILL_VALUE_PREFIXES:
+            return set()
+        if prefix in SKILL_AND_PREFIXES:
+            value = re.sub(r"\s+\band\b\s+", ", ", value, flags=re.IGNORECASE)
+        text = value
+
+    return set(recorded_skill_labels(text))
+
+
 def explicit_skill_labels(page: str) -> set[str]:
-    """Find complete labels under a skills heading in the original page text."""
+    """Find complete labels under skills headings, including labeled columns."""
     labels = set()
     in_skills = False
     for source_line in page.splitlines():
         line = normalized_text(source_line)
-        # Native PDF layout mode preserves horizontally separated columns.
-        if re.search(r"\S[ \t]{2,}\S|\S\t\S", source_line) or SKILL_TABLE_HEADER.match(line):
+        if not line or SKILL_TABLE_HEADER.match(line):
             in_skills = False
             continue
+
+        cells = SKILL_COLUMN_SEPARATOR.split(source_line.strip())
+        normalized_cells = [normalized_text(cell) for cell in cells]
+        # A row crossing into another section is ambiguous; don't credit either
+        # column as a skill list.
+        if any(OTHER_SECTION.fullmatch(cell) for cell in normalized_cells):
+            in_skills = False
+            continue
+
         heading = SKILL_HEADING.match(line)
         if heading:
             in_skills = True
-            line = line[heading.end():]
-        elif not line or ":" in line or OTHER_SECTION.fullmatch(line):
-            in_skills = False
+            cells = [line[heading.end():]]
+        elif not in_skills:
+            continue
 
-        if in_skills and line:
-            item = re.sub(r"^(?:[•●▪◦‣*–—-]\s*|\d+[.)]\s+)", "", line)
-            labels.update(recorded_skill_labels(item))
+        if in_skills:
+            for cell in cells:
+                clean_cell = _clean_skill_cell(cell)
+                if ":" not in clean_cell:
+                    continue
+                prefix = normalized_text(clean_cell.split(":", 1)[0])
+                if prefix not in SKILL_GROUP_LABELS and prefix not in SKILL_VALUE_PREFIXES:
+                    in_skills = False
+                    break
+        if not in_skills:
+            continue
+
+        for cell in cells:
+            labels.update(_skill_cell_labels(cell))
     return labels
 
 
