@@ -1,12 +1,20 @@
 import { test as base, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 
 type Role = 'recruiter' | 'candidate' | 'interviewer' | 'other-interviewer' | 'other' | 'screening-accept' | 'screening-decline'
-type Seed = { users: Record<Role, string>; applicationId: string; vacancyId: string; starts: string }
+type Seed = {
+  users: Record<Role, string>
+  applicationId: string
+  vacancyId: string
+  preparationApplicationId: string
+  preparationVacancyId: string
+  evaluationApplicationId: string
+  starts: string
+}
 type RoleSession = (role: Role) => Promise<Page>
 
 export const test = base.extend<{ seed: Seed; roleSession: RoleSession }>({
   seed: async ({ request }, provide) => {
-    const response = await request.get('http://127.0.0.1:8017/__playwright/fixtures')
+    const response = await request.post('http://127.0.0.1:8017/__playwright/reset')
     expect(response.ok()).toBeTruthy()
     await provide(await response.json())
   },

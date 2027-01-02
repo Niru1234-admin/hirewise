@@ -1,4 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
+import RoundInterviewMaterials from './RoundInterviewMaterials'
+import { materialsPath } from './interviewPreparationApi'
 import {
   requestInterviewRounds, roundTitleError, sameRounds, type InterviewPlan, type InterviewRound, type RoundKind,
 } from './vacancyInterviewRoundsApi'
@@ -33,6 +35,7 @@ export default function VacancyInterviewRounds({
   const [conflict, setConflict] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [loadAttempt, setLoadAttempt] = useState(0)
+  const [openedMaterials, setOpenedMaterials] = useState<number | null>(null)
   const lastLoadedAttempt = useRef(-1)
   const activeSave = useRef<AbortController | null>(null)
   const nextKey = useRef(0)
@@ -284,6 +287,19 @@ export default function VacancyInterviewRounds({
           </fieldset>
         </form>
       )}
+      {saved && saved.rounds.length > 0 && <section className="staff-form staff-divider" aria-label="Round preparation">
+        <h3>Round preparation</h3>
+        {saved.rounds.map(round => <div key={saved.version + '-' + round.round_number}>
+          <button type="button" className="staff-button"
+            aria-expanded={openedMaterials === round.round_number}
+            disabled={loading || saving || conflict}
+            onClick={() => setOpenedMaterials(openedMaterials === round.round_number ? null : round.round_number)}>
+            Prepare round {round.round_number} · {round.title}
+          </button>
+          {openedMaterials === round.round_number && <RoundInterviewMaterials
+            path={materialsPath(vacancyId, saved.version, round.round_number)} token={accessToken} />}
+        </div>)}
+      </section>}
     </section>
   )
 }
