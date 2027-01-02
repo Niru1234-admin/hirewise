@@ -289,6 +289,28 @@ class ChunkedExtractionTests(unittest.TestCase):
                 self.assertTrue(profile._skills_verified)
                 self.assertEqual([item.text for item in profile.skills], ["Figma", "Kubernetes"])
 
+    def test_programming_skills_column_layout_can_be_verified(self):
+        page = (
+            "Programming Skills\n"
+            "Languages: Scala, Python, Java                  Technologies: AWS, React\n"
+            "Experience\nBuilt backend services with Python."
+        )
+        with (
+            patch("cv_profiles.read_cv_pages", return_value=[page]),
+            patch("cv_profiles.httpx.post", side_effect=[
+                reply(["Scala", "Python", "Java", "AWS", "React"]),
+                reply([]),
+                reply(["Built backend services with Python."]),
+            ]),
+        ):
+            profile = extract_cv(b"synthetic")
+
+        self.assertTrue(profile._skills_verified)
+        self.assertEqual(
+            [item.text for item in profile.skills],
+            ["Scala", "Python", "Java", "AWS", "React"],
+        )
+
     def test_unclear_layouts_and_project_only_profiles_are_reviewable(self):
         for page, quote in (
             (["Work Experience: Maintained Kubernetes."], "Maintained Kubernetes."),
@@ -331,6 +353,44 @@ class ChunkedExtractionTests(unittest.TestCase):
     def test_unicode_bullets_and_table_boundaries(self):
         direct = explicit_skill_labels("Technical Expertise\n• Python\n▪ Postgres\nSkill | Level\nSQL | none")
         self.assertEqual(direct, {"python", "postgres"})
+
+    def test_programming_headings_and_labeled_skill_columns(self):
+        examples = (
+            (
+                "Technical Skills\n"
+                "Languages                 Proficient: Python and SQL\n"
+                "                          Experience: FORTRAN and LabVIEW\n"
+                "Tech Stack                Git, DataBricks, Bash/Zsh, Snowflake, AWS, PyCharm",
+                {
+                    "python", "sql", "fortran", "labview", "git", "databricks",
+                    "bash/zsh", "snowflake", "aws", "pycharm",
+                },
+            ),
+            (
+                "Programming Skills\n"
+                "Languages: Scala, Python, Javascript, C++, SQL, Java"
+                "                  Technologies: AWS, Play, React, Kafka, GCE",
+                {
+                    "scala", "python", "javascript", "c++", "sql", "java",
+                    "aws", "play", "react", "kafka", "gce",
+                },
+            ),
+            (
+                "Technical Skills\n"
+                "Programming & Development:\n"
+                "• Languages & Frameworks: Python, Scikit-Learn, TensorFlow\n"
+                "• Tools & Libraries: Pandas, NumPy, FastAPI\n"
+                "Data Science & AI:\n"
+                "• Core Skills: Machine Learning, Deep Learning, Generative AI",
+                {
+                    "python", "scikit-learn", "tensorflow", "pandas", "numpy",
+                    "fastapi", "machine learning", "deep learning", "generative ai",
+                },
+            ),
+        )
+        for page, expected in examples:
+            with self.subTest(page=page):
+                self.assertEqual(explicit_skill_labels(page), expected)
 
     def test_pdf_context_and_uncertainty_cannot_become_scored_labels(self):
         pdf = text_pdf([
